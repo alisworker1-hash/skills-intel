@@ -253,6 +253,59 @@ def video_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
         console.print(f"  {src}: {n}")
 
 
+@app.command("wages-scrape")
+def wages_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Download BLS OEWS national wage data for all occupations."
+    from .scrape.oews import OEWSScraper
+    scraper = OEWSScraper(db)
+    result = scraper.run_national()
+    console.print(f"OEWS — [green]{result['new']} new[/] occupation wage rows")
+    s = scraper.stats()
+    console.print(f"Total: [bold]{s['total_occupations']}[/], avg median salary: ${s['avg_median']:,}")
+    t = Table(title="Top-paying occupations")
+    t.add_column("Title"); t.add_column("Median Salary", justify="right")
+    for title, sal in s["top_paying"][:8]:
+        t.add_row(title, f"${sal:,}" if sal else "N/A")
+    console.print(t)
+
+
+@app.command("projections-scrape")
+def projections_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Download BLS 10-year employment projections for all occupations."
+    from .scrape.projections import ProjectionsScraper
+    scraper = ProjectionsScraper(db)
+    result = scraper.run()
+    console.print(f"Projections — [green]{result['new']} occupations[/] loaded")
+    s = scraper.stats()
+    console.print(f"Total: [bold]{s['total']}[/], avg growth: {s['avg_growth_pct']}%")
+    t = Table(title="Fastest growing occupations")
+    t.add_column("Title"); t.add_column("Growth %", justify="right"); t.add_column("Annual Openings", justify="right")
+    for title, pct, openings in s["fastest_growing"][:8]:
+        t.add_row(title, f"{pct:.1f}%", f"{openings:,}" if openings else "")
+    console.print(t)
+
+
+@app.command("onet-web-scrape")
+def onet_web_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    limit: int = typer.Option(200, "--limit"),
+    group: str | None = typer.Option(None, "--group", help="SOC major group code e.g. 43"),
+) -> None:
+    "Scrape O*NET online detail pages (personality, RIASEC, work context)."
+    from .scrape.onet_web import OnetWebScraper
+    si = _db()
+    _ensure_loaded(si)
+    occs = si.occupations
+    if group:
+        occs = [o for o in occs if o.soc_major_group == group]
+    codes = [o.code for o in occs[:limit]]
+    scraper = OnetWebScraper(db)
+    result = scraper.run(codes)
+    console.print(f"O*NET web — [green]{result['new']} new[/] of {result['total']} pages")
+    s = scraper.stats()
+    console.print(f"Total: [bold]{s['total']}[/] with personality: {s['with_personality']}")
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."

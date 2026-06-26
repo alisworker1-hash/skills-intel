@@ -106,6 +106,21 @@ class AlternateTitle:
 
 
 @dataclass
+class WorkContext:
+    element_id: str
+    name: str
+    score: float = 0.0
+    scale_id: str = ""
+
+
+@dataclass
+class EducationLevel:
+    category: str        # "Required Level of Education", "Related Work Experience", etc.
+    name: str
+    pct_responding: float = 0.0
+
+
+@dataclass
 class Occupation:
     """Full O*NET occupation record with all associated skill data."""
     code: str                           # SOC code e.g. "43-9061.00"
@@ -128,6 +143,8 @@ class Occupation:
     alternate_titles: list[AlternateTitle] = field(default_factory=list)
     tools_used: list[str] = field(default_factory=list)
     related_soc_codes: list[str] = field(default_factory=list)
+    work_context: list[WorkContext] = field(default_factory=list)
+    education_levels: list[EducationLevel] = field(default_factory=list)
 
     @property
     def top_skills(self) -> list[Skill]:
@@ -201,4 +218,12 @@ class Occupation:
             "alternate_titles": [t.title for t in self.alternate_titles],
             "tools_used": self.tools_used,
             "related_soc_codes": self.related_soc_codes,
+            "work_context": [
+                {"id": c.element_id, "name": c.name, "score": c.score}
+                for c in self.work_context
+            ],
+            "education_levels": [
+                {"category": e.category, "name": e.name, "pct": e.pct_responding}
+                for e in self.education_levels
+            ],
         }

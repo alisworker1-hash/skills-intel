@@ -14,6 +14,7 @@ from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeEl
 from .models import (
     Ability,
     AlternateTitle,
+    EducationLevel,
     Interest,
     Knowledge,
     Occupation,
@@ -21,6 +22,7 @@ from .models import (
     Task,
     TechSkill,
     WorkActivity,
+    WorkContext,
     WorkStyle,
     WorkValue,
 )
@@ -130,6 +132,8 @@ class OnetDatabase:
         tools_used_rows: dict[str, list[str]] = defaultdict(list)
         related_rows: dict[str, list[str]] = defaultdict(list)
         bright_rows: set[str] = set()
+        work_context_rows: dict[str, list[dict]] = defaultdict(list)
+        edu_rows: dict[str, list[dict]] = defaultdict(list)
         with zipfile.ZipFile(buffer) as zf:
             with Progress(
                 SpinnerColumn(),
@@ -192,6 +196,14 @@ class OnetDatabase:
                     elif basename == "Bright Outlook Occupations.txt":
                         for row in rows:
                             bright_rows.add(_text(row.get("O*NET-SOC Code")))
+                    elif basename == "Work Context.txt":
+                        for row in rows:
+                            if _text(row.get("Scale ID")) in ("CX", "CT"):
+                                work_context_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename in ("Education, Training, and Experience.txt",
+                                      "Education, Training, and Experience Categories.txt"):
+                        for row in rows:
+                            edu_rows[_text(row.get("O*NET-SOC Code"))].append(row)
                     progress.advance(task)
 
         occupations_by_code: dict[str, Occupation] = {}
@@ -382,6 +394,29 @@ class OnetDatabase:
         attach_alternate_titles(alternate_title_rows, occupations_by_code)
         attach_tools_used(tools_used_rows, occupations_by_code)
         attach_related_occupations(related_rows, occupations_by_code)
+
+        for code, rows in work_context_rows.items():
+            occ = occupations_by_code.get(code)
+            if occ:
+                for row in rows:
+                    occ.work_context.append(WorkContext(
+                        element_id=_text(row.get("Element ID")),
+                        name=_text(row.get("Element Name")),
+                        score=_float(row.get("Data Value")),
+                        scale_id=_text(row.get("Scale ID")),
+                    ))
+
+        for code, rows in edu_rows.items():
+            occ = occupations_by_code.get(code)
+            if occ:
+                for row in rows:
+                    cat = _text(row.get("Scale Name") or row.get("Scale ID"))
+                    name = _text(row.get("Category") or row.get("Element Name"))
+                    pct = _float(row.get("Data Value"))
+                    if name:
+                        occ.education_levels.append(EducationLevel(
+                            category=cat, name=name, pct_responding=pct,
+                        ))
 
         self.cache.clear()
         self.cache.set("occupations", list(occupations_by_code.values()))
