@@ -455,6 +455,14 @@ def tech_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     console.print(f"Tech jobs — [green]{result['new']} new[/] postings")
 
 
+@app.command("jobicy-scrape")
+def jobicy_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Scrape Jobicy.com for remote jobs with salary data across 20+ industry categories."
+    from .scrape.jobicy import scrape_jobicy
+    result = scrape_jobicy(db)
+    console.print(f"Jobicy — [green]{result['new']} new[/] postings")
+
+
 @app.command("export-rich")
 def export_rich(
     format: str = typer.Option("json", "--format", help="json or hermes"),
