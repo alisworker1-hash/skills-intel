@@ -1,0 +1,136 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import typer
+from rich.console import Console
+from rich.panel import Panel
+from rich.table import Table
+
+from . import DEFAULT_CACHE, Exporter, SkillsIntelligence
+
+app = typer.Typer(name="skills-intel", add_completion=False)
+console = Console()
+
+
+def _db(cache_dir: Path = DEFAULT_CACHE) -> SkillsIntelligence:
+    return SkillsIntelligence(cache_dir=cache_dir, auto_download=False)
+
+
+def _ensure_loaded(si: SkillsIntelligence) -> None:
+    if not si.db.get_all_occupations():
+        si.db.download()
+
+
+@app.command()
+def download(force: bool = typer.Option(False, "--force")) -> None:
+    si = _db()
+    si.db.download(force=force)
+    console.print(f"Downloaded O*NET database version: {si.db.version()}")
+
+
+@app.command()
+def search(query: str, top: int = typer.Option(20, "--top"), group: str | None = typer.Option(None, "--group")) -> None:
+    si = _db()
+    _ensure_loaded(si)
+    results = si.search.search(query, top_n=top)
+    if group:
+        results = [occ for occ in results if occ.soc_major_group == group]
+    table = Table(title=f"Search results for '{query}'")
+    table.add_column("Code")
+    table.add_column("Title")
+    table.add_column("Top 3 Skills")
+    for occ in results:
+        skills = ", ".join(f"{s.name} ({s.importance:.1f})" for s in occ.top_skills[:3])
+        table.add_row(occ.code, occ.title, skills)
+    console.print(table)
+
+
+@app.command()
+def skills(query: str, min_importance: float = typer.Option(3.0, "--min-importance")) -> None:
+    si = _db()
+    _ensure_loaded(si)
+    results = si.search.by_skill(query, min_importance=min_importance)
+    table = Table(title=f"Occupations requiring {query}")
+    table.add_column("Title")
+    table.add_column("Importance")
+    table.add_column("Level")
+    for occ in results:
+        for skill in occ.skills:
+            if query.lower() in skill.name.lower() and skill.importance >= min_importance:
+                table.add_row(occ.title, f"{skill.importance:.1f}", f"{skill.level:.1f}")
+                break
+    console.print(table)
+
+
+@app.command()
+def info(code: str) -> None:
+    si = _db()
+    _ensure_loaded(si)
+    occ = si.db.get_occupation(code)
+    if occ is None:
+        raise typer.Exit(code=1)
+    console.print(Panel.fit(f"{occ.title}\n\n{occ.description}", title=occ.code))
+    for title, items in [("Skills", occ.skills), ("Knowledge", occ.knowledge), ("Tasks", occ.tasks)]:
+        table = Table(title=title)
+        table.add_column("Name")
+        table.add_column("Importance")
+        table.add_column("Level")
+        for item in items:
+            name = getattr(item, "name", getattr(item, "description", ""))
+            importance = getattr(item, "importance", 0.0)
+            level = getattr(item, "level", 0.0)
+            table.add_row(name, f"{importance:.1f}", f"{level:.1f}")
+        console.print(table)
+
+
+@app.command()
+def taxonomy(top: int = typer.Option(20, "--top")) -> None:
+    si = _db()
+    _ensure_loaded(si)
+    taxonomy = si.search.skill_taxonomy()
+    table = Table(title="Skill taxonomy")
+    table.add_column("Skill")
+    table.add_column("Occupations")
+    for skill, occs in list(taxonomy.items())[:top]:
+        table.add_row(skill, str(len(occs)))
+    console.print(table)
+
+
+@app.command()
+def export(
+    format: str = typer.Option(..., "--format"),
+    out: Path = typer.Option(..., "--out"),
+    query: str | None = typer.Option(None, "--query"),
+    group: str | None = typer.Option(None, "--group"),
+) -> None:
+    si = _db()
+    _ensure_loaded(si)
+    occupations = si.occupations
+    if query:
+        occupations = si.search.search(query, top_n=len(occupations))
+    if group:
+        occupations = [occ for occ in occupations if occ.soc_major_group == group]
+    exporter = Exporter(occupations)
+    if format == "json":
+        exporter.to_json(out, occupations)
+    elif format == "csv":
+        exporter.to_csv(out, occupations)
+    elif format == "hermes":
+        exporter.to_hermes(out, occupations)
+    elif format == "matrix":
+        exporter.skill_matrix(out)
+    else:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def groups() -> None:
+    si = _db()
+    _ensure_loaded(si)
+    table = Table(title="SOC groups")
+    table.add_column("Code")
+    table.add_column("Description")
+    for code, desc in si.search.soc_groups().items():
+        table.add_row(code, desc)
+    console.print(table)
