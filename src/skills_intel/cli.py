@@ -336,6 +336,67 @@ def salary_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     console.print(t)
 
 
+@app.command("automation")
+def automation_cmd(
+    top: int = typer.Option(20, "--top"),
+    group: str | None = typer.Option(None, "--group"),
+    risk: str | None = typer.Option(None, "--risk", help="Filter: Low/Medium/High/Very High"),
+) -> None:
+    "Score occupations by automation risk (computed from O*NET Work Activities)."
+    from .automation import score_all
+    si = _db()
+    _ensure_loaded(si)
+    occs = si.occupations
+    if group:
+        occs = [o for o in occs if o.soc_major_group == group]
+    scores = score_all(occs)
+    if risk:
+        scores = [s for s in scores if s.risk_level.lower() == risk.lower()]
+    scores.sort(key=lambda s: s.score, reverse=True)
+    t = Table(title="Automation Risk Scores")
+    t.add_column("Code"); t.add_column("Title"); t.add_column("Score", justify="right")
+    t.add_column("Risk"); t.add_column("Top Automatable Activities")
+    for s in scores[:top]:
+        t.add_row(s.soc_code, s.title[:35], f"{s.score:.1%}", s.risk_level,
+                  ", ".join(s.top_automatable[:2]))
+    console.print(t)
+
+
+@app.command("tech-scrape")
+def tech_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Scrape Remotive.com + Himalayas.app for tech/ops job postings with salary data."
+    from .scrape.github_jobs import TechJobScraper
+    scraper = TechJobScraper(db)
+    result = scraper.run()
+    console.print(f"Tech jobs — [green]{result['new']} new[/] postings")
+
+
+@app.command("export-rich")
+def export_rich(
+    format: str = typer.Option("json", "--format", help="json or hermes"),
+    out: Path = typer.Option(Path("occupations_rich.json"), "--out"),
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    query: str | None = typer.Option(None, "--query"),
+    group: str | None = typer.Option(None, "--group"),
+) -> None:
+    "Export richly enriched occupation profiles (O*NET + wages + projections + job signals)."
+    from .export_rich import RichExporter
+    si = _db()
+    _ensure_loaded(si)
+    occupations = si.occupations
+    if query:
+        occupations = si.search.search(query, top_n=len(occupations))
+    if group:
+        occupations = [o for o in occupations if o.soc_major_group == group]
+    exporter = RichExporter(occupations, db)
+    if format == "json":
+        exporter.to_json(out)
+        console.print(f"Exported [bold]{len(occupations)}[/] profiles to [bold]{out}[/]")
+    elif format == "hermes":
+        n = exporter.to_hermes(out)
+        console.print(f"Exported [bold]{n}[/] Hermes YAML files to [bold]{out}/[/]")
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
