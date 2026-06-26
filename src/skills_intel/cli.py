@@ -455,6 +455,42 @@ def tech_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     console.print(f"Tech jobs — [green]{result['new']} new[/] postings")
 
 
+@app.command("smb")
+def smb_cmd(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    top: int = typer.Option(20, "--top"),
+    group: str | None = typer.Option(None, "--group", help="SOC major group code e.g. 43"),
+    min_risk: float = typer.Option(0.35, "--min-risk"),
+) -> None:
+    "Find highest-ROI SMB automation opportunities from occupation + market data."
+    from .smb_intel import find_smb_opportunities
+    si = _db()
+    _ensure_loaded(si)
+    groups = [group] if group else None
+    opps = find_smb_opportunities(si.occupations, db, top_n=top,
+                                   min_automation_risk=min_risk, soc_groups=groups)
+    t = Table(title="SMB Automation Opportunities")
+    t.add_column("Score", justify="right")
+    t.add_column("Code")
+    t.add_column("Title")
+    t.add_column("Auto%", justify="right")
+    t.add_column("Wage", justify="right")
+    t.add_column("Jobs", justify="right")
+    t.add_column("Tags")
+    for o in opps:
+        wage_str = f"${o.wage_annual/1000:.0f}k" if o.wage_annual else "—"
+        t.add_row(
+            f"{o.opportunity_score:.1f}",
+            o.soc_code,
+            o.title[:35],
+            f"{o.automation_risk:.0%}",
+            wage_str,
+            str(o.job_market_demand),
+            ", ".join(o.automation_tags[:2]),
+        )
+    console.print(t)
+
+
 @app.command("jobicy-scrape")
 def jobicy_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     "Scrape Jobicy.com for remote jobs with salary data across 20+ industry categories."
