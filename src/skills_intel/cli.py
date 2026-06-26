@@ -362,6 +362,48 @@ def automation_cmd(
     console.print(t)
 
 
+@app.command("onet-details-scrape")
+def onet_details_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    force: bool = typer.Option(False, "--force"),
+) -> None:
+    "Scrape O*NET details pages for abilities, tasks, essential skills, career interests."
+    from .scrape.onet_api import OnetDetailsScraper
+    si = _db()
+    _ensure_loaded(si)
+    codes = [o.code for o in si.occupations]
+    scraper = OnetDetailsScraper(db, delay=1.0)
+    result = scraper.run(codes, force=force)
+    console.print(f"O*NET details — [green]{result['scraped']} scraped[/] / {result['total']} total")
+
+
+@app.command("onet-details-stats")
+def onet_details_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Show O*NET details scrape coverage."
+    from .scrape.onet_api import OnetDetailsScraper
+    scraper = OnetDetailsScraper(db)
+    s = scraper.stats()
+    console.print(s)
+
+
+@app.command("cos-scrape")
+def cos_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    force: bool = typer.Option(False, "--force"),
+) -> None:
+    "Scrape CareerOneStop for wages and outlook (requires CAREERONESTOP_USER_ID/TOKEN)."
+    import os
+    from .scrape.careeronestop import CareerOneStopScraper
+    si = _db()
+    _ensure_loaded(si)
+    if not os.environ.get("CAREERONESTOP_USER_ID"):
+        console.print("[yellow]Warning: CAREERONESTOP_USER_ID not set, using web fallback[/]")
+    codes = [o.code for o in si.occupations]
+    scraper = CareerOneStopScraper(db)
+    result = scraper.run(codes, force=force)
+    console.print(f"CareerOneStop — [green]{result['scraped']} scraped[/] / {result['total']}")
+
+
 @app.command("tech-scrape")
 def tech_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     "Scrape Remotive.com + Himalayas.app for tech/ops job postings with salary data."
