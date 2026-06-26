@@ -79,6 +79,33 @@ class TechSkill:
 
 
 @dataclass
+class WorkStyle:
+    element_id: str
+    name: str
+    importance: float = 0.0
+
+
+@dataclass
+class WorkValue:
+    element_id: str
+    name: str
+    score: float = 0.0
+
+
+@dataclass
+class Interest:
+    element_id: str
+    name: str
+    score: float = 0.0
+
+
+@dataclass
+class AlternateTitle:
+    title: str
+    short_title: str = ""
+
+
+@dataclass
 class Occupation:
     """Full O*NET occupation record with all associated skill data."""
     code: str                           # SOC code e.g. "43-9061.00"
@@ -94,6 +121,13 @@ class Occupation:
     work_activities: list[WorkActivity] = field(default_factory=list)
     tasks: list[Task] = field(default_factory=list)
     tech_skills: list[TechSkill] = field(default_factory=list)
+    work_styles: list[WorkStyle] = field(default_factory=list)
+    work_values: list[WorkValue] = field(default_factory=list)
+    interests: list[Interest] = field(default_factory=list)
+    job_zone: int = 0
+    alternate_titles: list[AlternateTitle] = field(default_factory=list)
+    tools_used: list[str] = field(default_factory=list)
+    related_soc_codes: list[str] = field(default_factory=list)
 
     @property
     def top_skills(self) -> list[Skill]:
@@ -102,6 +136,14 @@ class Occupation:
     @property
     def top_knowledge(self) -> list[Knowledge]:
         return sorted(self.knowledge, key=lambda k: k.importance, reverse=True)[:10]
+
+    @property
+    def top_interests(self) -> list[Interest]:
+        return sorted(self.interests, key=lambda i: i.score, reverse=True)[:3]
+
+    @property
+    def top_work_styles(self) -> list[WorkStyle]:
+        return sorted(self.work_styles, key=lambda s: s.importance, reverse=True)[:5]
 
     @property
     def soc_major_group(self) -> str:
@@ -143,4 +185,20 @@ class Occupation:
                  "example": t.example, "hot_tech": t.hot_tech}
                 for t in self.tech_skills
             ],
+            "work_styles": [
+                {"id": s.element_id, "name": s.name, "importance": s.importance}
+                for s in self.work_styles
+            ],
+            "work_values": [
+                {"id": v.element_id, "name": v.name, "score": v.score}
+                for v in self.work_values
+            ],
+            "interests": [
+                {"id": i.element_id, "name": i.name, "score": i.score}
+                for i in self.interests
+            ],
+            "job_zone": self.job_zone,
+            "alternate_titles": [t.title for t in self.alternate_titles],
+            "tools_used": self.tools_used,
+            "related_soc_codes": self.related_soc_codes,
         }

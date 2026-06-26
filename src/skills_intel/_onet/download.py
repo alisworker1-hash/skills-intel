@@ -11,7 +11,19 @@ import requests
 from diskcache import Cache
 from rich.progress import BarColumn, Progress, SpinnerColumn, TextColumn, TimeElapsedColumn
 
-from .models import Ability, Occupation, Skill, Knowledge, WorkActivity, Task, TechSkill
+from .models import (
+    Ability,
+    AlternateTitle,
+    Interest,
+    Knowledge,
+    Occupation,
+    Skill,
+    Task,
+    TechSkill,
+    WorkActivity,
+    WorkStyle,
+    WorkValue,
+)
 
 DB_URL = "https://www.onetcenter.org/dl_files/database/db_29_0_text.zip"
 
@@ -68,24 +80,38 @@ class OnetDatabase:
         if not force and self.cache.get("occupations"):
             return
 
-        response = requests.get(DB_URL, stream=True, timeout=120)
-        response.raise_for_status()
-        total = int(response.headers.get("content-length") or 0)
+        import time as _time
         buffer = io.BytesIO()
-
-        with Progress(
-            SpinnerColumn(),
-            TextColumn("[progress.description]{task.description}"),
-            BarColumn(),
-            TextColumn("{task.completed}/{task.total} bytes"),
-            TimeElapsedColumn(),
-        ) as progress:
-            task = progress.add_task("Downloading O*NET database", total=total or None)
-            for chunk in response.iter_content(chunk_size=1024 * 256):
-                if not chunk:
-                    continue
-                buffer.write(chunk)
-                progress.update(task, advance=len(chunk))
+        total = 0
+        for attempt in range(5):
+            downloaded = buffer.tell()
+            hdrs = {"Range": f"bytes={downloaded}-"} if downloaded else {}
+            try:
+                response = requests.get(DB_URL, stream=True, timeout=120, headers=hdrs)
+                if response.status_code == 416:
+                    break  # already have everything
+                response.raise_for_status()
+                if not total:
+                    cr = response.headers.get("Content-Range", "")
+                    total = (int(cr.split("/")[-1]) if "/" in cr
+                             else int(response.headers.get("content-length") or 0))
+                with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+                              BarColumn(), TextColumn("{task.completed}/{task.total} bytes"),
+                              TimeElapsedColumn()) as progress:
+                    task = progress.add_task(
+                        f"Downloading O*NET (attempt {attempt+1})",
+                        total=total or None, completed=downloaded,
+                    )
+                    for chunk in response.iter_content(chunk_size=1024 * 256):
+                        if not chunk:
+                            continue
+                        buffer.write(chunk)
+                        progress.update(task, advance=len(chunk))
+                break
+            except Exception:
+                if attempt == 4:
+                    raise
+                _time.sleep(4 * (attempt + 1))
 
         buffer.seek(0)
         version = _parse_version_from_name(Path(response.url).name or Path(DB_URL).name)
@@ -96,8 +122,14 @@ class OnetDatabase:
         work_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
         tasks: dict[str, list[dict[str, str]]] = defaultdict(list)
         tech_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        work_style_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        work_value_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        interest_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        job_zones: dict[str, int] = {}
+        alternate_title_rows: dict[str, list[dict[str, str]]] = defaultdict(list)
+        tools_used_rows: dict[str, list[str]] = defaultdict(list)
+        related_rows: dict[str, list[str]] = defaultdict(list)
         bright_rows: set[str] = set()
-
         with zipfile.ZipFile(buffer) as zf:
             with Progress(
                 SpinnerColumn(),
@@ -130,6 +162,33 @@ class OnetDatabase:
                     elif basename == "Technology Skills.txt":
                         for row in rows:
                             tech_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename == "Work Styles.txt":
+                        for row in rows:
+                            if _text(row.get("Scale ID")) == "IM":
+                                work_style_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename == "Work Values.txt":
+                        for row in rows:
+                            if _text(row.get("Scale ID")) == "EX":
+                                work_value_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename == "Interests.txt":
+                        for row in rows:
+                            if _text(row.get("Scale ID")) == "OI":
+                                interest_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename == "Job Zones.txt":
+                        for row in rows:
+                            code = _text(row.get("O*NET-SOC Code"))
+                            job_zones[code] = int(_float(row.get("Job Zone")))
+                    elif basename == "Alternate Titles.txt":
+                        for row in rows:
+                            alternate_title_rows[_text(row.get("O*NET-SOC Code"))].append(row)
+                    elif basename == "Tools Used.txt":
+                        for row in rows:
+                            tools_used_rows[_text(row.get("O*NET-SOC Code"))].append(_text(row.get("Example")))
+                    elif basename == "Related Occupations.txt":
+                        for row in rows:
+                            related_rows[_text(row.get("O*NET-SOC Code"))].append(
+                                _text(row.get("Related O*NET-SOC Code"))
+                            )
                     elif basename == "Bright Outlook Occupations.txt":
                         for row in rows:
                             bright_rows.add(_text(row.get("O*NET-SOC Code")))
@@ -226,12 +285,103 @@ class OnetDatabase:
                         hot_tech=_bool(row.get("Hot Technology")),
                     ))
 
+        def attach_simple_scored(
+            items: dict[str, list[dict[str, str]]],
+            occ_map: dict[str, "Occupation"],
+            kind: str,
+        ) -> None:
+            cls_map = {
+                "work_styles": WorkStyle,
+                "work_values": WorkValue,
+                "interests": Interest,
+            }
+            cls = cls_map[kind]
+            for code, rows in items.items():
+                occ = occ_map.get(code)
+                if occ is None:
+                    continue
+                target = getattr(occ, kind)
+                for row in rows:
+                    score = _float(row.get("Data Value"))
+                    if kind == "work_styles":
+                        target.append(cls(
+                            element_id=_text(row.get("Element ID")),
+                            name=_text(row.get("Element Name")),
+                            importance=score,
+                        ))
+                    else:
+                        target.append(cls(
+                            element_id=_text(row.get("Element ID")),
+                            name=_text(row.get("Element Name")),
+                            score=score,
+                        ))
+
+        def attach_job_zones(
+            items: dict[str, int],
+            occ_map: dict[str, "Occupation"],
+        ) -> None:
+            for code, zone in items.items():
+                occ = occ_map.get(code)
+                if occ is not None:
+                    occ.job_zone = zone
+
+        def attach_alternate_titles(
+            items: dict[str, list[dict[str, str]]],
+            occ_map: dict[str, "Occupation"],
+        ) -> None:
+            for code, rows in items.items():
+                occ = occ_map.get(code)
+                if occ is None:
+                    continue
+                for row in rows:
+                    occ.alternate_titles.append(AlternateTitle(
+                        title=_text(row.get("Alternate Title")),
+                        short_title=_text(row.get("Short Title")),
+                    ))
+
+        def attach_tools_used(
+            items: dict[str, list[str]],
+            occ_map: dict[str, "Occupation"],
+        ) -> None:
+            for code, examples in items.items():
+                occ = occ_map.get(code)
+                if occ is None:
+                    continue
+                seen: set[str] = set()
+                for example in examples:
+                    if not example or example in seen:
+                        continue
+                    seen.add(example)
+                    occ.tools_used.append(example)
+
+        def attach_related_occupations(
+            items: dict[str, list[str]],
+            occ_map: dict[str, "Occupation"],
+        ) -> None:
+            for code, related_codes in items.items():
+                occ = occ_map.get(code)
+                if occ is None:
+                    continue
+                seen: set[str] = set()
+                for related_code in related_codes:
+                    if not related_code or related_code in seen:
+                        continue
+                    seen.add(related_code)
+                    occ.related_soc_codes.append(related_code)
+
         attach_scored(skill_rows, occupations_by_code, "skills")
         attach_scored(knowledge_rows, occupations_by_code, "knowledge")
         attach_scored(ability_rows, occupations_by_code, "abilities")
         attach_scored(work_rows, occupations_by_code, "work_activities")
         attach_tasks(tasks, occupations_by_code)
         attach_tech(tech_rows, occupations_by_code)
+        attach_simple_scored(work_style_rows, occupations_by_code, "work_styles")
+        attach_simple_scored(work_value_rows, occupations_by_code, "work_values")
+        attach_simple_scored(interest_rows, occupations_by_code, "interests")
+        attach_job_zones(job_zones, occupations_by_code)
+        attach_alternate_titles(alternate_title_rows, occupations_by_code)
+        attach_tools_used(tools_used_rows, occupations_by_code)
+        attach_related_occupations(related_rows, occupations_by_code)
 
         self.cache.clear()
         self.cache.set("occupations", list(occupations_by_code.values()))
@@ -241,6 +391,13 @@ class OnetDatabase:
         self.cache.set("work_activities", work_rows)
         self.cache.set("tasks", tasks)
         self.cache.set("tech_skills", tech_rows)
+        self.cache.set("work_styles", work_style_rows)
+        self.cache.set("work_values", work_value_rows)
+        self.cache.set("interests", interest_rows)
+        self.cache.set("job_zones", job_zones)
+        self.cache.set("alternate_titles", alternate_title_rows)
+        self.cache.set("tools_used", tools_used_rows)
+        self.cache.set("related_occupations", related_rows)
         self.cache.set("bright_outlook", bright_rows)
         self.cache.set("db_version", version)
 

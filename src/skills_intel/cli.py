@@ -183,6 +183,76 @@ def scrape_export(
     console.print(f"Exported to [bold]{out}[/]")
 
 
+@app.command("bls-scrape")
+def bls_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    force: bool = typer.Option(False, "--force"),
+) -> None:
+    "Scrape all BLS Occupational Outlook Handbook pages (duties, pay, outlook, education)."
+    from .scrape.bls_ooh import BLSOOHScraper
+    scraper = BLSOOHScraper(db)
+    result = scraper.run(force=force)
+    console.print(f"Done — [green]{result['new']} new[/] pages scraped, {result['skipped']} skipped")
+    s = scraper.stats()
+    console.print(f"Total: [bold]{s['total_pages']}[/] pages, avg pay ${s['avg_pay']:,}")
+
+
+@app.command("bls-stats")
+def bls_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Show BLS OOH scrape stats."
+    from .scrape.bls_ooh import BLSOOHScraper
+    s = BLSOOHScraper(db).stats()
+    console.print(f"[bold]{s['total_pages']}[/] pages scraped, avg pay ${s['avg_pay']:,}")
+    t = Table(title="By category")
+    t.add_column("Category"); t.add_column("Pages", justify="right")
+    for cat, n in s["by_category"].items():
+        t.add_row(cat, str(n))
+    console.print(t)
+    t2 = Table(title="By job outlook")
+    t2.add_column("Outlook"); t2.add_column("Occupations", justify="right")
+    for label, n in s["by_outlook"].items():
+        t2.add_row(label, str(n))
+    console.print(t2)
+
+
+@app.command("bls-export")
+def bls_export(
+    out: Path = typer.Option(Path("bls_ooh.csv"), "--out"),
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+) -> None:
+    "Export BLS OOH data to CSV."
+    from .scrape.bls_ooh import BLSOOHScraper
+    BLSOOHScraper(db).export_csv(out)
+    console.print(f"Exported to [bold]{out}[/]")
+
+
+@app.command("video-scrape")
+def video_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    limit: int = typer.Option(50, "--limit", help="Max occupation titles to fetch videos for"),
+) -> None:
+    "Fetch career preview videos for occupations (YouTube via yt-dlp or CareerOneStop API)."
+    from .scrape.videos import VideoScraper
+    si = _db()
+    _ensure_loaded(si)
+    titles = [occ.title for occ in si.occupations[:limit]]
+    scraper = VideoScraper(db)
+    result = scraper.run(titles)
+    console.print(f"Done — [green]{result['new']} new[/] videos for {result['total_titles']} titles")
+    s = scraper.stats()
+    console.print(f"Total: [bold]{s['total_videos']}[/] videos covering {s['titles_covered']} titles")
+
+
+@app.command("video-stats")
+def video_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Show video scrape stats."
+    from .scrape.videos import VideoScraper
+    s = VideoScraper(db).stats()
+    console.print(f"[bold]{s['total_videos']}[/] videos, {s['titles_covered']} titles covered")
+    for src, n in s["by_source"].items():
+        console.print(f"  {src}: {n}")
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
