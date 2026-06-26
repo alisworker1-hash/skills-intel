@@ -397,6 +397,72 @@ def export_rich(
         console.print(f"Exported [bold]{n}[/] Hermes YAML files to [bold]{out}/[/]")
 
 
+@app.command("transition")
+def transition_cmd(
+    from_code: str = typer.Argument(help="Current SOC code (e.g. 43-6011.00)"),
+    to_code: str = typer.Argument(help="Target SOC code (e.g. 15-1252.00)"),
+) -> None:
+    "Analyze career transition: skill gaps, difficulty, automation risk delta."
+    from .career import analyze_transition
+    si = _db()
+    _ensure_loaded(si)
+    src = si.db.get_occupation(from_code)
+    tgt = si.db.get_occupation(to_code)
+    if not src:
+        console.print(f"[red]Not found:[/] {from_code}")
+        raise typer.Exit(1)
+    if not tgt:
+        console.print(f"[red]Not found:[/] {to_code}")
+        raise typer.Exit(1)
+    result = analyze_transition(src, tgt, si.occupations)
+
+    console.print(Panel.fit(result.summary, title="Career Transition Analysis"))
+
+    t1 = Table(title=f"Automation Risk: {src.title} → {tgt.title}")
+    t1.add_column(""); t1.add_column("Score"); t1.add_column("Level")
+    t1.add_row("From", f"{result.automation_from:.1%}", "")
+    t1.add_row("To",   f"{result.automation_to:.1%}",   "")
+    t1.add_row("Delta", f"{result.automation_delta:+.1%}", "Safer" if result.automation_delta > 0 else "Riskier")
+    console.print(t1)
+
+    if result.skill_gaps:
+        tgap = Table(title="Skill Gaps (biggest first)")
+        tgap.add_column("Skill"); tgap.add_column("Need"); tgap.add_column("Have"); tgap.add_column("Gap")
+        for g in result.skill_gaps[:10]:
+            tgap.add_row(g.name, f"{g.required_importance:.1f}", f"{g.current_importance:.1f}", f"{g.gap:.1f}")
+        console.print(tgap)
+
+    if result.transferable_skills:
+        console.print(f"\n[green]Transferable skills ({len(result.transferable_skills)}):[/] " +
+                      ", ".join(result.transferable_skills[:8]))
+
+    if result.shared_knowledge:
+        console.print(f"[blue]Shared knowledge:[/] " + ", ".join(result.shared_knowledge[:5]))
+
+
+@app.command("similar")
+def similar_cmd(
+    code: str = typer.Argument(help="SOC code to find similar occupations for"),
+    top: int = typer.Option(10, "--top"),
+) -> None:
+    "Find most similar occupations by skill overlap."
+    from .career import find_similar_occupations
+    si = _db()
+    _ensure_loaded(si)
+    occ = si.db.get_occupation(code)
+    if not occ:
+        console.print(f"[red]Not found:[/] {code}")
+        raise typer.Exit(1)
+    results = find_similar_occupations(occ, si.occupations, top_n=top)
+    t = Table(title=f"Similar to: {occ.title}")
+    t.add_column("Code"); t.add_column("Title"); t.add_column("Similarity", justify="right")
+    t.add_column("Job Zone"); t.add_column("Same Group")
+    for other, sim in results:
+        same = "✓" if other.soc_major_group == occ.soc_major_group else ""
+        t.add_row(other.code, other.title[:40], f"{sim:.1%}", str(other.job_zone), same)
+    console.print(t)
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
