@@ -21,10 +21,16 @@ from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn
 console = Console()
 
 _SESSION = requests.Session()
-_SESSION.headers.update({"User-Agent": "SkillsIntelBot/1.0 (+https://github.com/alisworker1-hash/skills-intel)"})
+_SESSION.headers.update({
+    "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                   "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"),
+    "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/webp,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+    "Accept-Encoding": "gzip, deflate, br",
+})
 
 OOH_BASE = "https://www.bls.gov"
-OOH_AZ = "https://www.bls.gov/ooh/print/a-z-index.htm"
+OOH_AZ = "https://www.bls.gov/ooh/a-z-index.htm"
 
 DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS bls_ooh (

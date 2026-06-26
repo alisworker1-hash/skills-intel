@@ -31,14 +31,18 @@ _SESSION.headers.update({
 
 DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS onet_web (
-    occ_code        TEXT PRIMARY KEY,
-    personality     TEXT,
-    riasec          TEXT,
-    automation_risk TEXT,
-    work_context    TEXT,
+    occ_code          TEXT PRIMARY KEY,
+    personality       TEXT,
+    riasec            TEXT,
+    automation_risk   TEXT,
     sample_job_titles TEXT,
-    updated_year    TEXT,
-    scraped_at      TEXT DEFAULT (datetime('now'))
+    updated_year      TEXT,
+    wage_hourly       REAL,
+    wage_annual       INTEGER,
+    wage_year         TEXT,
+    outlook_label     TEXT,
+    bright_outlook    INTEGER DEFAULT 0,
+    scraped_at        TEXT DEFAULT (datetime('now'))
 );
 CREATE TABLE IF NOT EXISTS onet_work_context (
     occ_code    TEXT,
@@ -50,48 +54,93 @@ CREATE TABLE IF NOT EXISTS onet_work_context (
 """
 
 
+def _parse_wages(soup: "BeautifulSoup") -> tuple[float | None, int | None, str]:
+    """Extract hourly and annual median wages + year from O*NET summary page."""
+    wage_h = None
+    wage_a = None
+    wage_yr = ""
+    lines = soup.get_text("\n").splitlines()
+    for i, line in enumerate(lines):
+        ls = line.strip()
+        # "Median wages" header
+        if re.search(r"median wages?", ls, re.IGNORECASE):
+            # Look ahead up to 10 lines for the dollar line
+            for j in range(i, min(i + 10, len(lines))):
+                # Year can be nearby
+                ym = re.search(r"\b(20\d\d)\b", lines[j])
+                if ym and not wage_yr:
+                    wage_yr = ym.group(1)
+                # Dollar line: "$36.82 hourly, $76,590 annual"
+                dm = re.search(r"\$([\d,]+\.?\d*)\s*hourly.*?\$([\d,]+)", lines[j], re.IGNORECASE)
+                if dm:
+                    try:
+                        wage_h = float(dm.group(1).replace(",", ""))
+                        wage_a = int(dm.group(2).replace(",", ""))
+                    except ValueError:
+                        pass
+                    break
+        if wage_h is not None:
+            break
+    # Try alternate: "2025 wage data" pattern
+    if not wage_yr:
+        for line in lines:
+            m = re.search(r"(\d{4})\s*wage data", line, re.IGNORECASE)
+            if m:
+                wage_yr = m.group(1)
+                break
+    return wage_h, wage_a, wage_yr
+
+
 def _parse_summary(code: str, html: str) -> dict:
     soup = BeautifulSoup(html, "html.parser")
 
-    # Personality description (usually under "Personality" or intro paragraph)
+    # Personality / intro
     personality = ""
-    for h in soup.find_all(["h2", "h3"]):
-        if "personality" in h.get_text(strip=True).lower():
-            sib = h.find_next_sibling()
-            if sib:
-                personality = sib.get_text(" ", strip=True)[:600]
+    for p in soup.select("p"):
+        t = p.get_text(strip=True)
+        if len(t) > 80 and not t.startswith("O*NET"):
+            personality = t[:600]
             break
-    if not personality:
-        # Fall back to first descriptive paragraph
-        for p in soup.select("p"):
-            t = p.get_text(strip=True)
-            if len(t) > 100 and not t.startswith("O*NET"):
-                personality = t[:600]
-                break
 
-    # RIASEC codes from interest section
+    # RIASEC — look for three interest type words separated by dashes/em-dashes
     riasec = ""
-    for span in soup.select(".riasec-letter, .interest-code, [class*='riasec']"):
-        riasec += span.get_text(strip=True)
-    if not riasec:
-        # Try text pattern: "Investigative — Enterprising — Conventional"
-        m = re.search(r"([A-Z][a-z]+\s*[—–-]\s*[A-Z][a-z]+\s*[—–-]\s*[A-Z][a-z]+)", html)
+    for span in soup.select("[class*='riasec'], [class*='interest']"):
+        riasec += span.get_text(strip=True) + " "
+    if not riasec.strip():
+        m = re.search(r"((?:Realistic|Investigative|Artistic|Social|Enterprising|Conventional)"
+                      r"(?:\s*[—–-]\s*(?:Realistic|Investigative|Artistic|Social|Enterprising|Conventional)){2})",
+                      html)
         if m:
             riasec = m.group(1)
 
-    # Automation / "Bright Outlook" / "Green Occupation" tags
-    auto_text = ""
-    for tag in soup.select(".bright-outlook, .green-occupation, [class*='outlook']"):
-        auto_text += tag.get_text(" ", strip=True) + " "
+    # Bright Outlook flag
+    bright = bool(re.search(r"bright\s*outlook", html, re.IGNORECASE))
 
-    # Sample job titles / also called
-    sample_titles = []
-    for section in soup.find_all(["h2", "h3", "h4"]):
-        if "also called" in section.get_text(strip=True).lower() or \
-           "sample" in section.get_text(strip=True).lower():
-            for li in section.find_next_sibling("ul", limit=1).find_all("li") if section.find_next_sibling("ul") else []:
-                sample_titles.append(li.get_text(strip=True))
+    # Job outlook label
+    outlook = ""
+    for label in ["Much faster than average", "Faster than average", "As fast as average",
+                  "Slower than average", "Little or no change", "Decline"]:
+        if label.lower() in html.lower():
+            outlook = label
             break
+
+    # Sample / Also Called titles
+    sample_titles = []
+    text = soup.get_text("\n")
+    in_also = False
+    for line in text.splitlines():
+        ls = line.strip()
+        if "also called" in ls.lower() or "sample of reported" in ls.lower():
+            in_also = True
+            continue
+        if in_also:
+            if not ls or ls[0].isupper() and len(ls) > 5:
+                if any(c.isalpha() for c in ls) and len(ls) < 80:
+                    sample_titles.append(ls)
+                else:
+                    in_also = False
+            if len(sample_titles) >= 10:
+                break
 
     # Updated year
     updated = ""
@@ -99,13 +148,21 @@ def _parse_summary(code: str, html: str) -> dict:
     if m2:
         updated = m2.group(1)
 
+    # Wages
+    wage_h, wage_a, wage_yr = _parse_wages(soup)
+
     return {
         "occ_code": code,
         "personality": personality,
-        "riasec": riasec,
-        "automation_risk": auto_text.strip()[:200],
+        "riasec": riasec.strip(),
+        "automation_risk": "",
         "sample_job_titles": "|".join(sample_titles[:10]),
         "updated_year": updated,
+        "wage_hourly": wage_h,
+        "wage_annual": wage_a,
+        "wage_year": wage_yr,
+        "outlook_label": outlook,
+        "bright_outlook": int(bright),
     }
 
 
@@ -153,10 +210,13 @@ class OnetWebScraper:
     def _save(self, data: dict, wc: list[dict]) -> None:
         self._con.execute("""
             INSERT OR REPLACE INTO onet_web
-            (occ_code, personality, riasec, automation_risk, work_context, sample_job_titles, updated_year)
-            VALUES (?,?,?,?,?,?,?)
+            (occ_code, personality, riasec, automation_risk, sample_job_titles,
+             updated_year, wage_hourly, wage_annual, wage_year, outlook_label, bright_outlook)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?)
         """, (data["occ_code"], data["personality"], data["riasec"], data["automation_risk"],
-              "", data["sample_job_titles"], data["updated_year"]))
+              data["sample_job_titles"], data["updated_year"],
+              data.get("wage_hourly"), data.get("wage_annual"), data.get("wage_year"),
+              data.get("outlook_label",""), data.get("bright_outlook",0)))
         for r in wc:
             self._con.execute("""
                 INSERT OR REPLACE INTO onet_work_context (occ_code, element, category, pct)

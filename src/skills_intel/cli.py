@@ -288,22 +288,52 @@ def projections_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
 @app.command("onet-web-scrape")
 def onet_web_scrape(
     db: Path = typer.Option(DEFAULT_DB, "--db"),
-    limit: int = typer.Option(200, "--limit"),
+    limit: int = typer.Option(0, "--limit", help="Max occupations (0=all)"),
     group: str | None = typer.Option(None, "--group", help="SOC major group code e.g. 43"),
 ) -> None:
-    "Scrape O*NET online detail pages (personality, RIASEC, work context)."
+    "Scrape O*NET online detail pages (wages, personality, RIASEC, work context)."
     from .scrape.onet_web import OnetWebScraper
     si = _db()
     _ensure_loaded(si)
     occs = si.occupations
     if group:
         occs = [o for o in occs if o.soc_major_group == group]
-    codes = [o.code for o in occs[:limit]]
+    if limit:
+        occs = occs[:limit]
+    codes = [o.code for o in occs]
     scraper = OnetWebScraper(db)
     result = scraper.run(codes)
     console.print(f"O*NET web — [green]{result['new']} new[/] of {result['total']} pages")
     s = scraper.stats()
     console.print(f"Total: [bold]{s['total']}[/] with personality: {s['with_personality']}")
+
+
+@app.command("muse-scrape")
+def muse_scrape(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    pages: int = typer.Option(10, "--pages", help="Pages per category"),
+) -> None:
+    "Scrape The Muse job board (free API, no key, 9 office/admin categories)."
+    from .scrape.muse import MuseScraper
+    scraper = MuseScraper(db)
+    result = scraper.run(pages_per_category=pages)
+    console.print(f"Muse — [green]{result['new']} new[/] postings")
+
+
+@app.command("salary-stats")
+def salary_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Show merged salary statistics from all sources."
+    from .scrape.salary_data import build_salary_view
+    s = build_salary_view(db)
+    console.print(f"[bold]{s['total_with_salary']}[/] occupations with salary data")
+    console.print(f"Avg median salary: ${s['avg_salary']:,} | Range: ${s['min_salary']:,} – ${s['max_salary']:,}")
+    console.print(f"Bright Outlook occupations: [green]{s['bright_outlook_count']}[/]")
+    t = Table(title="Top-paying occupations (O*NET wage data)")
+    t.add_column("SOC Code"); t.add_column("Annual Median", justify="right")
+    t.add_column("Hourly"); t.add_column("Outlook")
+    for code, annual, hourly, outlook in s["top_paying"][:10]:
+        t.add_row(code, f"${annual:,}" if annual else "", f"${hourly:.2f}" if hourly else "", outlook or "")
+    console.print(t)
 
 
 @app.command()
