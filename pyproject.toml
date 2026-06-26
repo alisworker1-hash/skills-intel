@@ -29,6 +29,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest", "pytest-cov", "ruff", "mypy"]
 export = ["pandas>=2.0"]
+embed = ["sentence-transformers>=2.2"]
 
 [project.scripts]
 skills-intel = "skills_intel.cli:app"

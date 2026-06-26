@@ -134,3 +134,24 @@ def groups() -> None:
     for code, desc in si.search.soc_groups().items():
         table.add_row(code, desc)
     console.print(table)
+
+
+@app.command()
+def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
+    "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
+    si = _db()
+    _ensure_loaded(si)
+    try:
+        embedder = si.embed()
+    except ImportError as e:
+        console.print(str(e))
+        raise typer.Exit(1)
+    results = embedder.semantic_search(query, top_n=top)
+    table = Table(title=f"Semantic search: {query}")
+    table.add_column("Code")
+    table.add_column("Title")
+    table.add_column("Top 3 Skills")
+    for occ in results:
+        skills = ", ".join(f"{s.name} ({s.importance:.1f})" for s in occ.top_skills[:3])
+        table.add_row(occ.code, occ.title, skills)
+    console.print(table)

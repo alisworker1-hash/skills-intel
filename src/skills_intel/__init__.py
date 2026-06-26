@@ -32,4 +32,23 @@ class SkillsIntelligence:
         return Exporter(self.occupations)
 
 
-__all__ = ["SkillsIntelligence", "Occupation", "Skill", "Knowledge", "Ability", "Task"]
+    def embed(self) -> "SkillsEmbedder":
+        if SkillsEmbedder is None:
+            raise ImportError("Install skills-intel[embed] for semantic search")
+        return SkillsEmbedder(self.occupations, self.db.cache_dir)
+
+
+try:
+    from skills_intel.embed import SkillsEmbedder
+except ImportError:
+    SkillsEmbedder = None
+
+
+__all__ = [
+    "SkillsIntelligence",
+    "Occupation",
+    "Skill",
+    "Knowledge",
+    "Ability",
+    "Task",
+]
