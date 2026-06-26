@@ -362,6 +362,48 @@ def automation_cmd(
     console.print(t)
 
 
+@app.command("demand")
+def demand_cmd(
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+    title: str | None = typer.Option(None, "--title", help="Filter by job title keyword"),
+    top: int = typer.Option(20, "--top"),
+) -> None:
+    "Show skills demand from scraped job postings."
+    from .demand import occupation_demand_report, skills_by_job_title
+    if title:
+        d = skills_by_job_title(db, title, top_n=top)
+        console.print(f"[bold]Job postings for '{title}':[/] {d['total_postings']}")
+        if d.get("top_tech_tools"):
+            t = Table(title="Top Tech Tools")
+            t.add_column("Tool"); t.add_column("Count", justify="right")
+            for item in d["top_tech_tools"][:top]:
+                t.add_row(item["tool"], str(item["count"]))
+            console.print(t)
+        if d.get("top_skills"):
+            t2 = Table(title="Top O*NET Skills")
+            t2.add_column("Skill"); t2.add_column("Count", justify="right")
+            for item in d["top_skills"][:top]:
+                t2.add_row(item["skill"], str(item["count"]))
+            console.print(t2)
+        if d.get("certifications"):
+            console.print("Certs: " + ", ".join(f"{c['cert']} ({c['count']})" for c in d["certifications"][:5]))
+    else:
+        report = occupation_demand_report(db, top_n=top)
+        t = Table(title=f"Top Tech Tools in Job Market ({report['sources'][0]['count'] if report['sources'] else 0}+ postings)")
+        t.add_column("Tool"); t.add_column("Count", justify="right"); t.add_column("% of Postings", justify="right")
+        for item in report["top_tech_tools"][:top]:
+            t.add_row(item["tool"], str(item["count"]), f"{item.get('pct_of_postings',0)}%")
+        console.print(t)
+
+        t2 = Table(title="Top O*NET Skills in Demand")
+        t2.add_column("Skill"); t2.add_column("Count", justify="right"); t2.add_column("% of Postings", justify="right")
+        for item in report["top_onet_skills"][:top]:
+            t2.add_row(item["skill"], str(item["count"]), f"{item.get('pct_of_postings',0)}%")
+        console.print(t2)
+
+        console.print("\nSources: " + " | ".join(f"{s['source']}:{s['count']}" for s in report["sources"][:6]))
+
+
 @app.command("onet-details-scrape")
 def onet_details_scrape(
     db: Path = typer.Option(DEFAULT_DB, "--db"),
