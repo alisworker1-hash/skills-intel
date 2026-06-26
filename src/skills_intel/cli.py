@@ -591,6 +591,225 @@ def similar_cmd(
     console.print(t)
 
 
+@app.command("wwr-scrape")
+def wwr_scrape() -> None:
+    "Scrape We Work Remotely RSS feed (10 business/admin/sales categories)."
+    from .scrape.weworkremotely import scrape_weworkremotely
+    db = DEFAULT_CACHE / "jobs.db"
+    console.print("Scraping We Work Remotely...")
+    result = scrape_weworkremotely(db)
+    console.print(f"[green]Done.[/] New postings: {result['new']} across {result['categories']} categories.")
+
+
+@app.command("agent-prompts-scrape")
+def agent_prompts_scrape() -> None:
+    "Scrape agent prompts, system prompts, and workflow templates from GitHub + n8n."
+    from .scrape.agent_prompts import scrape_agent_prompts, task_type_breakdown
+    db = DEFAULT_CACHE / "jobs.db"
+    console.print("Scraping agent prompts and templates...")
+    result = scrape_agent_prompts(db)
+    console.print(f"[green]Done.[/] Total prompts: {result['total']}")
+    for src, n in result["by_source"].items():
+        console.print(f"  {src}: {n}")
+    breakdown = task_type_breakdown(db)
+    if breakdown:
+        console.print("\nBy task type:")
+        for row in breakdown:
+            console.print(f"  {row['task_type']}: {row['count']}")
+
+
+@app.command("agent-prompts")
+def agent_prompts_query(
+    task: str | None = typer.Option(None, "--task", help="Filter by task type (email, scheduling, customer_service, etc.)"),
+    keyword: str | None = typer.Option(None, "--keyword", "-k"),
+    top: int = typer.Option(10, "--top"),
+) -> None:
+    "Query agent prompts and templates."
+    from .scrape.agent_prompts import query_prompts, task_type_breakdown
+    db = DEFAULT_CACHE / "jobs.db"
+    if not task and not keyword:
+        # Show breakdown
+        breakdown = task_type_breakdown(db)
+        if not breakdown:
+            console.print("[yellow]No prompts found. Run: skills-intel agent-prompts-scrape[/]")
+            return
+        table = Table(title="Agent Prompts by Task Type")
+        table.add_column("Task Type")
+        table.add_column("Count", justify="right")
+        for row in breakdown:
+            table.add_row(row["task_type"], str(row["count"]))
+        console.print(table)
+        return
+    rows = query_prompts(db, task_type=task, keyword=keyword, top_n=top)
+    if not rows:
+        console.print("[yellow]No matching prompts found.[/]")
+        return
+    for r in rows:
+        console.print(Panel(
+            r["prompt_text"][:600] + ("..." if len(r["prompt_text"]) > 600 else ""),
+            title=f"[bold]{r['title']}[/] ({r['task_type']}) — {r['source_repo']}",
+        ))
+
+
+@app.command("ai-exposure")
+def ai_exposure_cmd(
+    title: str | None = typer.Option(None, "--title", "-t", help="Look up a specific occupation"),
+    top: int = typer.Option(20, "--top"),
+    save_db: bool = typer.Option(False, "--save-db", help="Save all 342 scores to jobs.db"),
+) -> None:
+    "Show karpathy/jobs AI exposure scores (0-10) for BLS occupations."
+    from .ai_exposure import all_scores, lookup, save_to_db
+    db = DEFAULT_CACHE / "jobs.db"
+    if save_db:
+        n = save_to_db(db)
+        console.print(f"[green]Saved {n} AI exposure scores to DB.[/]")
+        return
+    if title:
+        hit = lookup(title)
+        if hit:
+            console.print(Panel(
+                f"[bold]AI Exposure: {hit.exposure}/10[/]\n\n{hit.rationale}",
+                title=f"{hit.title} (matched: {hit.match_similarity:.0%})",
+            ))
+        else:
+            console.print(f"[yellow]No match found for '{title}'[/]")
+        return
+    scores = all_scores()
+    scores.sort(key=lambda s: s.exposure, reverse=True)
+    table = Table(title=f"AI Exposure Scores — Top {top} (karpathy/jobs)")
+    table.add_column("Score", justify="center")
+    table.add_column("Occupation")
+    for s in scores[:top]:
+        bar = "█" * s.exposure + "░" * (10 - s.exposure)
+        table.add_row(f"{s.exposure}/10 {bar}", s.title)
+    console.print(table)
+
+
+@app.command("fetch-ai-exposure")
+def fetch_ai_exposure() -> None:
+    "Download karpathy/jobs AI exposure data (342 BLS occupations, scores 0-10)."
+    import urllib.request, base64, json as _json, pathlib as _pathlib
+    console.print("Downloading karpathy/jobs AI exposure scores...")
+    url = "https://api.github.com/repos/karpathy/jobs/contents/scores.json"
+    req = urllib.request.Request(url, headers={"User-Agent": "skills-intel-bot"})
+    with urllib.request.urlopen(req) as r:
+        data = _json.loads(r.read())
+    content = base64.b64decode(data["content"]).decode()
+    out = _pathlib.Path.home() / "skills-intel" / "data" / "karpathy_ai_exposure.json"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(content)
+    scores = _json.loads(content)
+    console.print(f"[green]Saved {len(scores)} occupation scores to {out}[/]")
+    save_db = DEFAULT_CACHE / "jobs.db"
+    from .ai_exposure import save_to_db
+    n = save_to_db(save_db)
+    console.print(f"[green]Also saved {n} scores to jobs.db ai_exposure table.[/]")
+
+
+@app.command("n8n-scrape")
+def n8n_scrape(pages: int = typer.Option(5, "--pages", help="Pages per category (25 workflows/page)")) -> None:
+    "Scrape n8n workflow templates (AI agents, CRM, support, HR, invoicing, etc.)."
+    from .scrape.n8n_templates import scrape_n8n, workflow_stats
+    db = DEFAULT_CACHE / "jobs.db"
+    console.print(f"Scraping n8n templates ({pages} pages × 20 categories)...")
+    result = scrape_n8n(db, pages_per_category=pages)
+    console.print(f"[green]Done.[/] Total workflows: {result['total']}")
+    stats = workflow_stats(db)
+    table = Table(title="n8n Workflows by Category")
+    table.add_column("Category")
+    table.add_column("Total", justify="right")
+    table.add_column("Free", justify="right")
+    for row in stats:
+        table.add_row(row["category"], str(row["total"]), str(row["free"]))
+    console.print(table)
+
+
+@app.command("n8n-search")
+def n8n_search(
+    keyword: str | None = typer.Option(None, "--keyword", "-k"),
+    category: str | None = typer.Option(None, "--category", "-c"),
+    top: int = typer.Option(15, "--top"),
+) -> None:
+    "Search n8n workflow templates by keyword or category."
+    from .scrape.n8n_templates import query_workflows, workflow_stats
+    db = DEFAULT_CACHE / "jobs.db"
+    if not keyword and not category:
+        stats = workflow_stats(db)
+        if not stats:
+            console.print("[yellow]No workflows. Run: skills-intel n8n-scrape[/]")
+            return
+        table = Table(title="n8n Workflow Categories")
+        table.add_column("Category")
+        table.add_column("Total", justify="right")
+        table.add_column("Free", justify="right")
+        for row in stats:
+            table.add_row(row["category"], str(row["total"]), str(row["free"]))
+        console.print(table)
+        return
+    rows = query_workflows(db, category=category, keyword=keyword, top_n=top)
+    if not rows:
+        console.print("[yellow]No matching workflows.[/]")
+        return
+    table = Table(title=f"n8n Workflows: {keyword or category}")
+    table.add_column("Name")
+    table.add_column("Category")
+    table.add_column("Views", justify="right")
+    table.add_column("URL")
+    for r in rows:
+        table.add_row(r["name"][:50], r["category"], str(r["views"]), r["url"])
+    console.print(table)
+
+
+@app.command("hf-scrape")
+def hf_scrape() -> None:
+    "Discover HuggingFace datasets for occupational intel, agent training, and business comms."
+    from .scrape.hf_datasets import scrape_hf_datasets, query_datasets
+    db = DEFAULT_CACHE / "jobs.db"
+    console.print("Discovering HuggingFace datasets...")
+    result = scrape_hf_datasets(db)
+    console.print(f"[green]Done.[/] Total: {result['total']} ({result['pinned']} pinned + {result['discovered']} discovered)")
+
+
+@app.command("hf-datasets")
+def hf_datasets_cmd(
+    category: str | None = typer.Option(None, "--category", "-c",
+                                         help="occupational-intel | agent-training | business-comms | job-market | economics"),
+    keyword: str | None = typer.Option(None, "--keyword", "-k"),
+    top: int = typer.Option(20, "--top"),
+) -> None:
+    "List HuggingFace datasets indexed by skills-intel."
+    from .scrape.hf_datasets import query_datasets
+    import sqlite3
+    db = DEFAULT_CACHE / "jobs.db"
+    if not db.exists():
+        console.print("[yellow]Run: skills-intel hf-scrape[/]")
+        return
+    if not category and not keyword:
+        # Show category breakdown
+        con = sqlite3.connect(str(db))
+        rows = con.execute("""
+            SELECT category, COUNT(*) n, SUM(downloads) dl FROM hf_datasets
+            GROUP BY category ORDER BY n DESC
+        """).fetchall()
+        table = Table(title="HuggingFace Datasets by Category")
+        table.add_column("Category")
+        table.add_column("Count", justify="right")
+        table.add_column("Total Downloads", justify="right")
+        for r in rows:
+            table.add_row(r[0], str(r[1]), f"{r[2]:,}")
+        console.print(table)
+        return
+    rows = query_datasets(db, category=category, keyword=keyword, top_n=top)
+    table = Table(title=f"HuggingFace Datasets: {category or keyword}")
+    table.add_column("Dataset")
+    table.add_column("Category")
+    table.add_column("Downloads", justify="right")
+    table.add_column("URL")
+    for r in rows:
+        table.add_row(r["dataset_id"], r["category"], f"{r['downloads']:,}", r["url"])
+    console.print(table)
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
