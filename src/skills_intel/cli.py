@@ -136,6 +136,53 @@ def groups() -> None:
     console.print(table)
 
 
+DEFAULT_DB = Path.home() / ".skills-intel" / "jobs.db"
+
+
+@app.command()
+def scrape(
+    pages: int = typer.Option(10, "--pages", help="Arbeit Now pages to fetch"),
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+) -> None:
+    "Scrape Arbeit Now + RemoteOK (free, no key) for clerical/office job postings."
+    from .scrape.scraper import JobScraper
+    scraper = JobScraper(db)
+    result = scraper.run(arbeitnow_pages=pages)
+    console.print(f"Done — [green]{result['new']} new[/] postings")
+    s = scraper.stats()
+    console.print(f"Total in DB: [bold]{s['total_postings']}[/] across {s['titles_covered']} titles")
+
+
+@app.command("scrape-stats")
+def scrape_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
+    "Show skill frequency stats from scraped job postings."
+    from .scrape.scraper import JobScraper
+    scraper = JobScraper(db)
+    s = scraper.stats()
+    console.print(f"[bold]{s['total_postings']}[/] postings, {s['titles_covered']} titles covered")
+    t = Table(title="Top tech tools in job postings")
+    t.add_column("Tool"); t.add_column("Postings", justify="right")
+    for tool, n in s["top_tech_tools"]:
+        t.add_row(tool, str(n))
+    console.print(t)
+    t2 = Table(title="Top O*NET skills in job postings")
+    t2.add_column("Skill"); t2.add_column("Postings", justify="right")
+    for skill, n in s["top_onet_skills"]:
+        t2.add_row(skill, str(n))
+    console.print(t2)
+
+
+@app.command("scrape-export")
+def scrape_export(
+    out: Path = typer.Option(Path("jobs_skills.csv"), "--out"),
+    db: Path = typer.Option(DEFAULT_DB, "--db"),
+) -> None:
+    "Export scraped postings to CSV."
+    from .scrape.scraper import JobScraper
+    JobScraper(db).export_csv(out)
+    console.print(f"Exported to [bold]{out}[/]")
+
+
 @app.command()
 def semantic(query: str, top: int = typer.Option(10, "--top")) -> None:
     "Semantic similarity search using sentence embeddings (requires skills-intel[embed])."
