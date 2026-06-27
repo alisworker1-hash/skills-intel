@@ -14,6 +14,8 @@ Sources (all public, no auth required):
 """
 from __future__ import annotations
 
+import csv
+import io
 import json
 import re
 import sqlite3
@@ -60,7 +62,11 @@ def _classify_task(text: str) -> str:
     text_lower = text.lower()
     scores = {}
     for task, keywords in TASK_KEYWORDS.items():
-        scores[task] = sum(1 for kw in keywords if kw in text_lower)
+        # word-boundary match so 'reply' doesn't fire inside unrelated words
+        scores[task] = sum(
+            1 for kw in keywords
+            if re.search(rf"\b{re.escape(kw)}\b", text_lower)
+        )
     best = max(scores, key=scores.get)
     return best if scores[best] > 0 else "general_assistant"
 
@@ -91,25 +97,34 @@ def _gh_api_tree(owner: str, repo: str, branch: str = "main") -> list[dict]:
 
 
 def _scrape_awesome_chatgpt_prompts() -> list[dict]:
-    """f/awesome-chatgpt-prompts — prompts.csv (188 role-based prompts)."""
+    """f/awesome-chatgpt-prompts — prompts.csv (role-based prompts).
+
+    Parsed with the csv module (NOT line-split + regex): the prompt column
+    contains embedded newlines and commas inside quoted fields, so naive
+    splitting shatters each prompt into blank fragments. csv.DictReader honors
+    RFC-4180 quoting and keeps each prompt intact.
+    """
     content = _gh_raw("f", "awesome-chatgpt-prompts", "prompts.csv")
     if not content:
         return []
+    # Prompts can be many KB of multi-paragraph text — lift csv's default field cap.
+    csv.field_size_limit(10_000_000)
     prompts = []
-    for i, line in enumerate(content.strip().split("\n")[1:], 1):  # skip header
-        # CSV format: "act","prompt"
-        parts = re.findall(r'"([^"]*)"', line)
-        if len(parts) >= 2:
-            act, prompt = parts[0], parts[1]
-            prompts.append({
-                "id": f"awesome-chatgpt::{i}",
-                "title": act,
-                "source_repo": "f/awesome-chatgpt-prompts",
-                "task_type": _classify_task(f"{act} {prompt}"),
-                "prompt_text": prompt,
-                "url": "https://github.com/f/awesome-chatgpt-prompts",
-                "tags": json.dumps(["system-prompt", "role-play", "chatgpt"]),
-            })
+    reader = csv.DictReader(io.StringIO(content))
+    for i, row in enumerate(reader, 1):
+        act = (row.get("act") or "").strip()
+        prompt = (row.get("prompt") or "").strip()
+        if not act or len(prompt) < 20:        # drop blanks / fragments
+            continue
+        prompts.append({
+            "id": f"awesome-chatgpt::{i}",
+            "title": act,                       # role name -> title
+            "source_repo": "f/awesome-chatgpt-prompts",
+            "task_type": _classify_task(f"{act} {prompt}"),
+            "prompt_text": prompt,              # full prompt -> prompt_text
+            "url": "https://github.com/f/awesome-chatgpt-prompts",
+            "tags": json.dumps(["system-prompt", "role-play", "chatgpt"]),
+        })
     return prompts
 
 

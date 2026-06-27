@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS n8n_workflows (
 
 def _fetch_by_keyword(keyword: str, category: str, pages: int = 4) -> list[dict]:
     workflows = []
+    fails = 0
     for page in range(1, pages + 1):
         try:
             r = _SESSION.get(
@@ -70,11 +71,16 @@ def _fetch_by_keyword(keyword: str, category: str, pages: int = 4) -> list[dict]
                 timeout=15,
             )
             if r.status_code != 200:
-                break
+                fails += 1
+                if fails >= 2:           # likely rate-limited/down — stop this keyword
+                    break
+                time.sleep(0.5)
+                continue                 # one bad page shouldn't abort the rest
             data = r.json()
             items = data.get("workflows", [])
             if not items:
-                break
+                break                    # genuine end of results
+            fails = 0
             for w in items:
                 workflows.append({
                     "id": w["id"],
@@ -88,7 +94,9 @@ def _fetch_by_keyword(keyword: str, category: str, pages: int = 4) -> list[dict]
                     "author": (w.get("user") or {}).get("name", ""),
                 })
         except Exception:
-            break
+            fails += 1
+            if fails >= 2:
+                break
         time.sleep(0.25)
     return workflows
 
@@ -141,13 +149,13 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
         n = 0
         for w in items:
             try:
-                con.execute("""
+                cur = con.execute("""
                     INSERT OR IGNORE INTO n8n_workflows
                     (id, name, category, description, views, price, nodes_json, url, author)
                     VALUES (?,?,?,?,?,?,?,?,?)
                 """, (w["id"], w["name"], w["category"], w["description"],
                       w["views"], w["price"], w["nodes_json"], w["url"], w["author"]))
-                if con.total_changes > 0:
+                if cur.rowcount == 1:
                     n += 1
             except sqlite3.Error:
                 pass
@@ -160,13 +168,13 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
     n_global = 0
     for w in global_items:
         try:
-            con.execute("""
+            cur = con.execute("""
                 INSERT OR IGNORE INTO n8n_workflows
                 (id, name, category, description, views, price, nodes_json, url, author)
                 VALUES (?,?,?,?,?,?,?,?,?)
             """, (w["id"], w["name"], w["category"], w["description"],
                   w["views"], w["price"], w["nodes_json"], w["url"], w["author"]))
-            if con.total_changes > 0:
+            if cur.rowcount == 1:
                 n_global += 1
         except sqlite3.Error:
             pass

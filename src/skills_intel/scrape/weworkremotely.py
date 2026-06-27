@@ -21,61 +21,22 @@ _SESSION.headers.update({
     "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
 })
 
-# WWR category keywords for filtering the main RSS feed
-CATEGORIES = {
-    "business-management": ["Management and Finance", "Business", "Operations"],
-    "customer-service": ["Customer Service", "Support"],
-    "finance-legal": ["Finance", "Legal"],
-    "hr-recruiting": ["HR", "Human Resources", "Recruiting"],
-    "marketing": ["Marketing"],
-    "sales": ["Sales"],
-    "writing": ["Writing", "Editorial", "Content"],
-    "project-management": ["Project Management", "Program Management"],
+# Exact map from WWR's own <category> values to clean labels.
+# (Verified against the live feed — these are the canonical WWR categories.)
+CATEGORY_MAP = {
+    "Management and Finance": "business-finance",
+    "Sales and Marketing": "sales-marketing",
+    "Customer Support": "customer-support",
+    "Product": "product",
+    "Design": "design",
+    "DevOps and Sysadmin": "devops",
+    "Full-Stack Programming": "engineering",
+    "Front-End Programming": "engineering",
+    "Back-End Programming": "engineering",
+    "All Other Remote": "other",
 }
 
 _MAIN_RSS = "https://weworkremotely.com/remote-jobs.rss"
-
-
-def _parse_rss(category: str, url: str) -> list[Posting]:
-    try:
-        r = _SESSION.get(url, timeout=20)
-        if r.status_code != 200:
-            return []
-        root = ET.fromstring(r.content)
-        ns = {"content": "http://purl.org/rss/1.0/modules/content/"}
-        items = root.findall(".//item")
-        postings = []
-        for item in items:
-            title = item.findtext("title", "").strip()
-            company = item.findtext("company", "").strip()
-            if not company:
-                # Title usually has format "Company: Role"
-                if ": " in title:
-                    company, title = title.split(": ", 1)
-            link = item.findtext("link", "")
-            pub_date = item.findtext("pubDate", "")
-            desc_raw = (
-                item.find("content:encoded", ns) is not None
-                and item.find("content:encoded", ns).text
-                or item.findtext("description", "")
-            )
-            desc = _clean_html(desc_raw or "")
-            skills = extract_skills(desc)
-            postings.append(Posting(
-                id=f"wwr::{link}",
-                title=title,
-                company=company,
-                location="Remote",
-                posted_date=pub_date,
-                source=f"weworkremotely::{category}",
-                url=link,
-                description=desc[:2000],
-                query_title=category,
-                **skills,
-            ))
-        return postings
-    except Exception:
-        return []
 
 
 def scrape_weworkremotely(db_path: Path) -> dict:
@@ -109,12 +70,8 @@ def scrape_weworkremotely(db_path: Path) -> dict:
         if ": " in title:
             company, title = title.split(": ", 1)
 
-        # Map to our category labels
-        matched_cat = "other"
-        for cat, keywords in CATEGORIES.items():
-            if any(kw.lower() in cat_elem.lower() for kw in keywords):
-                matched_cat = cat
-                break
+        # Map WWR's own category value directly (exact, not keyword-guessing)
+        matched_cat = CATEGORY_MAP.get(cat_elem.strip(), "other")
 
         desc_raw = (
             item.find("content:encoded", ns) is not None
@@ -137,7 +94,7 @@ def scrape_weworkremotely(db_path: Path) -> dict:
             **skills,
         )
         try:
-            con.execute("""
+            cur = con.execute("""
                 INSERT OR IGNORE INTO postings
                 (id,title,company,location,posted_date,source,url,description,
                  onet_skills,tech_tools,soft_skills,certifications,education,
@@ -148,10 +105,10 @@ def scrape_weworkremotely(db_path: Path) -> dict:
                   json.dumps(p.onet_skills), json.dumps(p.tech_tools),
                   json.dumps(p.soft_skills), json.dumps(p.certifications),
                   p.education, p.min_years_exp, p.query_title))
-            if con.total_changes > 0:
+            if cur.rowcount == 1:          # 1 = actually inserted, 0 = ignored dup
                 new_count += 1
             con.commit()
         except sqlite3.Error:
             pass
 
-    return {"new": new_count, "total_parsed": len(items), "categories": len(CATEGORIES)}
+    return {"new": new_count, "total_parsed": len(items), "categories": len(CATEGORY_MAP)}

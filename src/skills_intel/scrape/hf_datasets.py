@@ -12,6 +12,7 @@ Uses the public HuggingFace Hub API (no auth required for metadata).
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 import time
 from pathlib import Path
@@ -70,24 +71,44 @@ def _search_datasets(query: str, category: str, limit: int = 20) -> list[dict]:
         items = r.json()
         results = []
         for item in items:
-            ds_id = item.get("id", "")
-            card = item.get("cardData") or {}
-            tags = item.get("tags") or []
-            desc = (
-                card.get("pretty_name") or
-                next((t.replace("task_categories:", "") for t in tags if t.startswith("task_categories:")), "")
-            )
-            results.append({
-                "dataset_id": ds_id,
-                "author": ds_id.split("/")[0] if "/" in ds_id else "unknown",
-                "category": category,
-                "description": item.get("description", "") or desc,
-                "downloads": item.get("downloads", 0) or 0,
-                "likes": item.get("likes", 0) or 0,
-                "tags": json.dumps(tags[:15]),
-                "url": f"https://huggingface.co/datasets/{ds_id}",
-                "relevance": query,
-            })
+            # Per-item guard: HF's full=True payload is loosely typed, so one
+            # malformed record (non-str tags, non-dict cardData, int id, ...)
+            # must skip THAT item only — never discard the whole query's batch.
+            try:
+                if not isinstance(item, dict):
+                    continue
+                ds_id = item.get("id") or ""
+                if not isinstance(ds_id, str):
+                    continue
+                card = item.get("cardData")
+                card = card if isinstance(card, dict) else {}
+                tags = item.get("tags")
+                tags = [t for t in tags if isinstance(t, str)] if isinstance(tags, list) else []
+                # Build a USABLE description: prefer the human pretty_name, then a
+                # whitespace-cleaned card description (HF returns raw markdown
+                # boilerplate full of newlines/tabs), then fall back to the task type.
+                pretty = str(card.get("pretty_name") or "").strip()
+                raw = re.sub(r"\s+", " ", str(item.get("description") or "")).strip()
+                task_tag = next(
+                    (t.replace("task_categories:", "") for t in tags if t.startswith("task_categories:")),
+                    "",
+                )
+                description = pretty or (raw if len(raw) >= 15 else "") or (
+                    f"Task: {task_tag}" if task_tag else ""
+                )
+                results.append({
+                    "dataset_id": ds_id,
+                    "author": ds_id.split("/")[0] if "/" in ds_id else "unknown",
+                    "category": category,
+                    "description": description[:300],
+                    "downloads": int(item.get("downloads") or 0) if str(item.get("downloads") or 0).isdigit() else 0,
+                    "likes": int(item.get("likes") or 0) if str(item.get("likes") or 0).isdigit() else 0,
+                    "tags": json.dumps(tags[:15]),
+                    "url": f"https://huggingface.co/datasets/{ds_id}",
+                    "relevance": query,
+                })
+            except Exception:
+                continue
         return results
     except Exception:
         return []
@@ -129,13 +150,13 @@ PINNED_DATASETS = [
         "relevance": "pinned",
     },
     {
-        "dataset_id": "Salesforce/xlsum",
-        "author": "Salesforce",
+        "dataset_id": "EdinburghNLP/xsum",
+        "author": "EdinburghNLP",
         "category": "business-comms",
-        "description": "Multilingual abstractive summarization — useful for email/document summarization agents.",
+        "description": "BBC article + single-sentence summary pairs — abstractive summarization for email/document digest agents.",
         "downloads": 80000,
         "likes": 500,
-        "tags": json.dumps(["summarization", "NLP", "multilingual"]),
+        "tags": json.dumps(["summarization", "NLP", "abstractive"]),
         "url": "https://huggingface.co/datasets/EdinburghNLP/xsum",
         "relevance": "pinned",
     },
@@ -302,13 +323,13 @@ def scrape_hf_datasets(db_path: Path) -> dict:
         items = _search_datasets(query, category, limit=15)
         for item in items:
             try:
-                con.execute("""
+                cur = con.execute("""
                     INSERT OR IGNORE INTO hf_datasets
                     (dataset_id, author, category, description, downloads, likes, tags, url, relevance)
                     VALUES (?,?,?,?,?,?,?,?,?)
                 """, (item["dataset_id"], item["author"], item["category"], item["description"],
                       item["downloads"], item["likes"], item["tags"], item["url"], item["relevance"]))
-                if con.total_changes > 0:
+                if cur.rowcount == 1:        # actually inserted (not an ignored dup)
                     discovered += 1
             except sqlite3.Error:
                 pass

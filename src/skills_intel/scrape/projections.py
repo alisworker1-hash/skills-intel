@@ -10,6 +10,7 @@ change (number + percent), median annual wage.
 from __future__ import annotations
 
 import io
+import re
 import sqlite3
 from pathlib import Path
 
@@ -50,6 +51,84 @@ def _num(v: str | None) -> float | None:
         return float(v)
     except ValueError:
         return None
+
+
+# \b boundaries so a token like "2023-2033" can't be misread as a "23-2033" code
+_SOC_RE = re.compile(r"\b\d{2}-\d{4}\b")
+
+
+def _map_columns(headers: list[str]) -> dict[str, int | None]:
+    """Map each field to a column index by header text — collision-proof.
+
+    BLS headers are full of shared words ("2023 National Employment Matrix
+    title", "Median annual wage, 2023", "Occupational openings...") so naive
+    substring matching mis-maps columns. This claims each column once, assigns
+    the most specific fields first, and supports require-ALL + exclude terms.
+    """
+    H = [str(h).strip().upper() for h in headers]
+    used: set[int] = set()
+
+    def col(*groups: object, exclude: tuple[str, ...] = ()) -> int | None:
+        for group in groups:
+            terms = (group,) if isinstance(group, str) else tuple(group)  # type: ignore[arg-type]
+            for i, h in enumerate(H):
+                if i in used:
+                    continue
+                if all(t in h for t in terms) and not any(x in h for x in exclude):
+                    used.add(i)
+                    return i
+        return None
+
+    # Order matters: claim title/code (they contain "EMPLOYMENT"/"2023") before
+    # the employment columns try to match those same words.
+    idx: dict[str, int | None] = {}
+    idx["title"] = col("TITLE", exclude=("CODE",))
+    idx["emp_2023"] = col("2023", exclude=("MATRIX", "WAGE", "CHANGE", "OPENINGS", "SELF", "TITLE", "CODE"))
+    idx["emp_2033"] = col("2033", "PROJECTED", exclude=("MATRIX", "CHANGE"))
+    idx["change_num"] = col(("CHANGE", "NUMERIC"), ("CHANGE", "NUMBER"), ("CHANGE", "NUM"))
+    idx["change_pct"] = col(("CHANGE", "PERCENT"), "PERCENT", exclude=("SELF",))
+    idx["openings"] = col("OPENINGS")
+    idx["wage"] = col("WAGE", "MEDIAN")
+    idx["education"] = col("EDUCATION")
+    idx["experience"] = col("EXPERIENCE")
+    idx["training"] = col("TRAINING")
+    return idx
+
+
+def _extract_code(cells: list[str]) -> str | None:
+    """Find an SOC code anywhere in a row (re.search, so it works when the code
+    is merged into the title cell, e.g. 'Accountants and auditors 13-2011')."""
+    for c in cells:
+        m = _SOC_RE.search(str(c))
+        if m:
+            return m.group(0)
+    return None
+
+
+def _build_record(cells: list[str], idx: dict[str, int | None]) -> dict | None:
+    code = _extract_code(cells)
+    if not code:
+        return None
+
+    def get(key: str) -> str | None:
+        i = idx.get(key)
+        return cells[i] if i is not None and i < len(cells) else None
+
+    title = (get("title") or "").strip()
+    title = _SOC_RE.sub("", title).strip()       # drop merged code from the title
+    return {
+        "occ_code": code,
+        "occ_title": title,
+        "emp_2023": int(_num(get("emp_2023")) or 0) or None,
+        "emp_2033": int(_num(get("emp_2033")) or 0) or None,
+        "change_num": int(_num(get("change_num")) or 0) or None,
+        "change_pct": _num(get("change_pct")),
+        "openings_avg": int(_num(get("openings")) or 0) or None,
+        "median_wage": int(_num(get("wage")) or 0) or None,
+        "education": (get("education") or "").strip(),
+        "work_experience": (get("experience") or "").strip(),
+        "training": (get("training") or "").strip(),
+    }
 
 
 class ProjectionsScraper:
@@ -105,50 +184,31 @@ class ProjectionsScraper:
         if not rows:
             return []
 
-        # Find header row (has "2023" or "Occupation" in it)
+        # Find header row (has a year or "Employment" in it)
         header_idx = 0
         for i, row in enumerate(rows[:10]):
             joined = " ".join(str(c) for c in row if c)
             if "2023" in joined or "Employment" in joined:
                 header_idx = i
                 break
-        headers = [str(c).strip().upper() if c else "" for c in rows[header_idx]]
-
-        def get(row: tuple, *names: str) -> str | None:
-            for name in names:
-                for h in headers:
-                    if name in h:
-                        idx = headers.index(h)
-                        try:
-                            val = row[idx]
-                            return str(val).strip() if val is not None else None
-                        except IndexError:
-                            pass
-            return None
+        idx = _map_columns([str(c) if c is not None else "" for c in rows[header_idx]])
 
         records = []
         for row in rows[header_idx + 1:]:
-            code = get(row, "SOC CODE", "OCC CODE", "CODE")
-            if not code or "-" not in str(code):
-                continue
-            records.append({
-                "occ_code": str(code).strip(),
-                "occ_title": get(row, "OCCUPATION", "TITLE") or "",
-                "emp_2023": int(_num(get(row, "2023")) or 0) or None,
-                "emp_2033": int(_num(get(row, "2033")) or 0) or None,
-                "change_num": int(_num(get(row, "CHANGE", "NUMBER")) or 0) or None,
-                "change_pct": _num(get(row, "PERCENT")),
-                "openings_avg": int(_num(get(row, "OPENINGS")) or 0) or None,
-                "median_wage": int(_num(get(row, "MEDIAN", "WAGE")) or 0) or None,
-                "education": get(row, "EDUCATION") or "",
-                "work_experience": get(row, "WORK EXPERIENCE", "EXPERIENCE") or "",
-                "training": get(row, "TRAINING") or "",
-            })
+            cells = [str(c).strip() if c is not None else "" for c in row]
+            rec = _build_record(cells, idx)
+            if rec:
+                records.append(rec)
         return records
 
     def _scrape_html(self) -> list[dict]:
-        """Fallback: scrape the BLS projections HTML table."""
-        import re
+        """Fallback: scrape the BLS projections HTML table.
+
+        Header-DRIVEN via the shared _map_columns/_build_record helpers, not
+        positional: the previous version hardcoded cols[2]=2023, cols[3]=2033,
+        which silently misaligned every field (the cause of the scrambled
+        bls_projections data).
+        """
         try:
             from bs4 import BeautifulSoup
         except ImportError:
@@ -161,28 +221,20 @@ class ProjectionsScraper:
         if not table:
             return []
         rows = table.find_all("tr")
+        if len(rows) < 2:
+            return []
+
+        header_cells = [c.get_text(" ", strip=True) for c in rows[0].find_all(["th", "td"])]
+        idx = _map_columns(header_cells)
+
         records = []
         for row in rows[1:]:
-            cols = [td.get_text(strip=True) for td in row.find_all(["td", "th"])]
-            if len(cols) < 5:
+            cols = [td.get_text(" ", strip=True) for td in row.find_all(["td", "th"])]
+            if len(cols) < 4:
                 continue
-            # SOC code typically in first or second column
-            for cell in cols[:3]:
-                if re.match(r"\d{2}-\d{4}", cell):
-                    records.append({
-                        "occ_code": cell,
-                        "occ_title": cols[1] if cols[1] != cell else (cols[0] if cols[0] != cell else ""),
-                        "emp_2023": int(_num(cols[2]) or 0) or None,
-                        "emp_2033": int(_num(cols[3]) or 0) or None,
-                        "change_num": int(_num(cols[4]) or 0) or None,
-                        "change_pct": _num(cols[5]) if len(cols) > 5 else None,
-                        "openings_avg": int(_num(cols[6]) or 0) if len(cols) > 6 else None,
-                        "median_wage": int(_num(cols[7]) or 0) if len(cols) > 7 else None,
-                        "education": cols[8] if len(cols) > 8 else "",
-                        "work_experience": cols[9] if len(cols) > 9 else "",
-                        "training": cols[10] if len(cols) > 10 else "",
-                    })
-                    break
+            rec = _build_record(cols, idx)
+            if rec:
+                records.append(rec)
         return records
 
     def stats(self) -> dict:
