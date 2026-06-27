@@ -309,17 +309,23 @@ def query_prompts(
         sql += " WHERE " + " AND ".join(where)
     sql += f" LIMIT {top_n}"
 
-    rows = con.execute(sql, params).fetchall()
+    try:
+        rows = con.execute(sql, params).fetchall()
+    except sqlite3.OperationalError:        # table dropped / never scraped
+        return []
     return [dict(r) for r in rows]
 
 
 def task_type_breakdown(db_path: Path) -> list[dict]:
-    """Count prompts by task type."""
+    """Count prompts by task type. Returns [] if the table was never created."""
     if not db_path.exists():
         return []
     con = sqlite3.connect(str(db_path))
-    rows = con.execute("""
-        SELECT task_type, COUNT(*) n FROM agent_prompts
-        GROUP BY task_type ORDER BY n DESC
-    """).fetchall()
+    try:
+        rows = con.execute("""
+            SELECT task_type, COUNT(*) n FROM agent_prompts
+            GROUP BY task_type ORDER BY n DESC
+        """).fetchall()
+    except sqlite3.OperationalError:        # table dropped / never scraped
+        return []
     return [{"task_type": r[0], "count": r[1]} for r in rows]

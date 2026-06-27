@@ -595,7 +595,7 @@ def similar_cmd(
 def wwr_scrape() -> None:
     "Scrape We Work Remotely RSS feed (10 business/admin/sales categories)."
     from .scrape.weworkremotely import scrape_weworkremotely
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     console.print("Scraping We Work Remotely...")
     result = scrape_weworkremotely(db)
     console.print(f"[green]Done.[/] New postings: {result['new']} across {result['categories']} categories.")
@@ -605,7 +605,7 @@ def wwr_scrape() -> None:
 def agent_prompts_scrape() -> None:
     "Scrape agent prompts, system prompts, and workflow templates from GitHub + n8n."
     from .scrape.agent_prompts import scrape_agent_prompts, task_type_breakdown
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     console.print("Scraping agent prompts and templates...")
     result = scrape_agent_prompts(db)
     console.print(f"[green]Done.[/] Total prompts: {result['total']}")
@@ -626,7 +626,7 @@ def agent_prompts_query(
 ) -> None:
     "Query agent prompts and templates."
     from .scrape.agent_prompts import query_prompts, task_type_breakdown
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     if not task and not keyword:
         # Show breakdown
         breakdown = task_type_breakdown(db)
@@ -659,7 +659,7 @@ def ai_exposure_cmd(
 ) -> None:
     "Show karpathy/jobs AI exposure scores (0-10) for BLS occupations."
     from .ai_exposure import all_scores, lookup, save_to_db
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     if save_db:
         n = save_to_db(db)
         console.print(f"[green]Saved {n} AI exposure scores to DB.[/]")
@@ -700,7 +700,7 @@ def fetch_ai_exposure() -> None:
     out.write_text(content)
     scores = _json.loads(content)
     console.print(f"[green]Saved {len(scores)} occupation scores to {out}[/]")
-    save_db = DEFAULT_CACHE / "jobs.db"
+    save_db = DEFAULT_DB
     from .ai_exposure import save_to_db
     n = save_to_db(save_db)
     console.print(f"[green]Also saved {n} scores to jobs.db ai_exposure table.[/]")
@@ -710,7 +710,7 @@ def fetch_ai_exposure() -> None:
 def n8n_scrape(pages: int = typer.Option(5, "--pages", help="Pages per category (25 workflows/page)")) -> None:
     "Scrape n8n workflow templates (AI agents, CRM, support, HR, invoicing, etc.)."
     from .scrape.n8n_templates import scrape_n8n, workflow_stats
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     console.print(f"Scraping n8n templates ({pages} pages × 20 categories)...")
     result = scrape_n8n(db, pages_per_category=pages)
     console.print(f"[green]Done.[/] Total workflows: {result['total']}")
@@ -732,7 +732,7 @@ def n8n_search(
 ) -> None:
     "Search n8n workflow templates by keyword or category."
     from .scrape.n8n_templates import query_workflows, workflow_stats
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     if not keyword and not category:
         stats = workflow_stats(db)
         if not stats:
@@ -764,7 +764,7 @@ def n8n_search(
 def hf_scrape() -> None:
     "Discover HuggingFace datasets for occupational intel, agent training, and business comms."
     from .scrape.hf_datasets import scrape_hf_datasets, query_datasets
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     console.print("Discovering HuggingFace datasets...")
     result = scrape_hf_datasets(db)
     console.print(f"[green]Done.[/] Total: {result['total']} ({result['pinned']} pinned + {result['discovered']} discovered)")
@@ -780,7 +780,7 @@ def hf_datasets_cmd(
     "List HuggingFace datasets indexed by skills-intel."
     from .scrape.hf_datasets import query_datasets
     import sqlite3
-    db = DEFAULT_CACHE / "jobs.db"
+    db = DEFAULT_DB
     if not db.exists():
         console.print("[yellow]Run: skills-intel hf-scrape[/]")
         return
