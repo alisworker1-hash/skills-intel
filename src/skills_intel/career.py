@@ -10,7 +10,7 @@ Given two SOC codes (current → target), computes:
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 from ._onet.models import Occupation
 from .automation import score_occupation

@@ -565,7 +565,7 @@ def transition_cmd(
                       ", ".join(result.transferable_skills[:8]))
 
     if result.shared_knowledge:
-        console.print(f"[blue]Shared knowledge:[/] " + ", ".join(result.shared_knowledge[:5]))
+        console.print("[blue]Shared knowledge:[/] " + ", ".join(result.shared_knowledge[:5]))
 
 
 @app.command("similar")
@@ -688,7 +688,10 @@ def ai_exposure_cmd(
 @app.command("fetch-ai-exposure")
 def fetch_ai_exposure() -> None:
     "Download karpathy/jobs AI exposure data (342 BLS occupations, scores 0-10)."
-    import urllib.request, base64, json as _json, pathlib as _pathlib
+    import urllib.request
+    import base64
+    import json as _json
+    import pathlib as _pathlib
     console.print("Downloading karpathy/jobs AI exposure scores...")
     url = "https://api.github.com/repos/karpathy/jobs/contents/scores.json"
     req = urllib.request.Request(url, headers={"User-Agent": "skills-intel-bot"})
@@ -763,7 +766,7 @@ def n8n_search(
 @app.command("hf-scrape")
 def hf_scrape() -> None:
     "Discover HuggingFace datasets for occupational intel, agent training, and business comms."
-    from .scrape.hf_datasets import scrape_hf_datasets, query_datasets
+    from .scrape.hf_datasets import scrape_hf_datasets
     db = DEFAULT_DB
     console.print("Discovering HuggingFace datasets...")
     result = scrape_hf_datasets(db)

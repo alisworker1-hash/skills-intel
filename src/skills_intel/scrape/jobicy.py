@@ -12,7 +12,6 @@ import time
 from pathlib import Path
 
 import requests
-from bs4 import BeautifulSoup
 
 from .extract import extract_skills
 from .scraper import DB_SCHEMA, Posting, _clean_html

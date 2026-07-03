@@ -34,7 +34,7 @@ def _remotive(pages: int = 5) -> list[Posting]:
     postings = []
     for cat in categories:
         try:
-            r = _SESSION.get(f"https://remotive.com/api/remote-jobs",
+            r = _SESSION.get("https://remotive.com/api/remote-jobs",
                              params={"category": cat, "limit": 100}, timeout=15)
             r.raise_for_status()
             jobs = r.json().get("jobs", [])

@@ -15,7 +15,7 @@ Target: Ali's SMB automation consulting business — identifies WHERE to build a
 from __future__ import annotations
 
 import sqlite3
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 from ._onet.models import Occupation
@@ -92,7 +92,7 @@ def _get_job_market_demand(db_path: Path, title: str) -> tuple[int, list[str]]:
     if not keywords:
         return 0, []
 
-    clauses = " AND ".join(f"lower(title) LIKE ?" for kw in keywords)
+    clauses = " AND ".join("lower(title) LIKE ?" for kw in keywords)
     params = [f"%{kw}%" for kw in keywords]
 
     total = con.execute(
