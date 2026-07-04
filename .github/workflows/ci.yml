@@ -40,5 +40,8 @@ jobs:
         # to a hard gate once ruff check src tests is clean.
         run: ruff check src tests || true
 
+      - name: Fetch AI-exposure dataset (gitignored; test_bug_fixes needs it)
+        run: skills-intel fetch-ai-exposure
+
       - name: Test (pytest)
         run: pytest -q
