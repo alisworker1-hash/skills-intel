@@ -691,17 +691,23 @@ def fetch_ai_exposure() -> None:
     import urllib.request
     import base64
     import json as _json
-    import pathlib as _pathlib
     console.print("Downloading karpathy/jobs AI exposure scores...")
     url = "https://api.github.com/repos/karpathy/jobs/contents/scores.json"
     req = urllib.request.Request(url, headers={"User-Agent": "skills-intel-bot"})
-    with urllib.request.urlopen(req) as r:
-        data = _json.loads(r.read())
-    content = base64.b64decode(data["content"]).decode()
-    out = _pathlib.Path.home() / "skills-intel" / "data" / "karpathy_ai_exposure.json"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(content)
+    with urllib.request.urlopen(req, timeout=30) as response:
+        data = _json.loads(response.read())
+    content = base64.b64decode(data["content"], validate=True).decode("utf-8")
     scores = _json.loads(content)
+    if not isinstance(scores, list) or not all(
+        isinstance(row, dict)
+        and {"slug", "title", "exposure"} <= row.keys()
+        for row in scores
+    ):
+        raise typer.BadParameter("Downloaded exposure dataset has an invalid schema")
+    from .ai_exposure import _FALLBACK
+    out = _FALLBACK
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(content, encoding="utf-8")
     console.print(f"[green]Saved {len(scores)} occupation scores to {out}[/]")
     save_db = DEFAULT_DB
     from .ai_exposure import save_to_db

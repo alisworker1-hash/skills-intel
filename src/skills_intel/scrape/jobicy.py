@@ -84,7 +84,7 @@ def scrape_jobicy(db_path: Path) -> dict:
         postings = _fetch_industry(slug)
         for p in postings:
             try:
-                con.execute("""
+                cur = con.execute("""
                     INSERT OR IGNORE INTO postings
                     (id,title,company,location,posted_date,source,url,description,
                      onet_skills,tech_tools,soft_skills,certifications,education,
@@ -95,7 +95,7 @@ def scrape_jobicy(db_path: Path) -> dict:
                       json.dumps(p.onet_skills), json.dumps(p.tech_tools),
                       json.dumps(p.soft_skills), json.dumps(p.certifications),
                       p.education, p.min_years_exp, p.query_title))
-                if con.total_changes > 0:
+                if cur.rowcount == 1:
                     new_count += 1
                 con.commit()
             except sqlite3.Error:

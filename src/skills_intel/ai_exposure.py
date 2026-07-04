@@ -17,8 +17,8 @@ from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
 
-_DATA_FILE = Path(__file__).parent.parent.parent / "data" / "karpathy_ai_exposure.json"
-_FALLBACK = Path.home() / "skills-intel" / "data" / "karpathy_ai_exposure.json"
+_FALLBACK = Path.home() / ".skills-intel" / "karpathy_ai_exposure.json"
+_DEV_DATA_FILE = Path(__file__).parent.parent.parent / "data" / "karpathy_ai_exposure.json"
 
 # Filler words that carry no occupational meaning — ignored when comparing titles.
 _STOP = {
@@ -30,7 +30,7 @@ _STOP = {
 def _load_scores() -> list[dict]:
     """Load + validate the karpathy AI-exposure records. Skips malformed rows
     rather than letting a bad record crash the import or corrupt the DB."""
-    for p in (_DATA_FILE, _FALLBACK):
+    for p in (_FALLBACK, _DEV_DATA_FILE):
         if p.exists():
             raw = json.loads(p.read_text())
             clean = []

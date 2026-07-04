@@ -109,7 +109,7 @@ class VideoScraper:
 
     def _save(self, occ_title: str, query: str, video: dict) -> bool:
         try:
-            self._con.execute("""
+            cur = self._con.execute("""
                 INSERT OR IGNORE INTO job_videos
                 (id, occ_title, query, source, video_title, url, thumbnail, duration, description)
                 VALUES (?,?,?,?,?,?,?,?,?)
@@ -117,7 +117,7 @@ class VideoScraper:
                   video["video_title"], video["url"], video["thumbnail"],
                   video["duration"], video["description"]))
             self._con.commit()
-            return self._con.total_changes > 0
+            return cur.rowcount == 1
         except sqlite3.Error:
             return False
 

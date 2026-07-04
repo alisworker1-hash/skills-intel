@@ -53,11 +53,24 @@ def build_salary_view(db_path: Path) -> dict:
     con = sqlite3.connect(str(db_path))
     con.executescript(OCC_TABLE_SQL)
 
-    # Populate occupations_cache from onet_web (which has all scraped SOC codes)
-    con.execute("""
-        INSERT OR IGNORE INTO occupations_cache (code, title, bright_outlook)
-        SELECT occ_code, occ_code, bright_outlook FROM onet_web
-    """)
+    tables = {
+        row[0] for row in con.execute(
+            "SELECT name FROM sqlite_master WHERE type='table'"
+        )
+    }
+    if "bls_projections" in tables:
+        con.execute("""
+            INSERT OR IGNORE INTO occupations_cache (code, title, bright_outlook)
+            SELECT w.occ_code, COALESCE(p.occ_title, w.occ_code), w.bright_outlook
+            FROM onet_web AS w
+            LEFT JOIN bls_projections AS p
+              ON p.occ_code IN (w.occ_code, substr(w.occ_code, 1, 7))
+        """)
+    else:
+        con.execute("""
+            INSERT OR IGNORE INTO occupations_cache (code, title, bright_outlook)
+            SELECT occ_code, occ_code, bright_outlook FROM onet_web
+        """)
     con.commit()
 
     cur = con.cursor()
