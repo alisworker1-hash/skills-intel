@@ -156,13 +156,14 @@ def _remoteok(tags: list[str] | None = None) -> list[Posting]:
                 title = job.get("position", "")
                 desc = _clean_html(job.get("description", ""))
                 skills = extract_skills(desc)
+                remote_id = job.get("id") or job.get("url")
                 postings.append(Posting(
-                    id=f"remoteok::{job.get('id', '')}::{tag}",
+                    id=f"remoteok::{remote_id}",
                     title=title,
                     company=job.get("company", ""),
                     location="Remote",
                     posted_date=str(job.get("date", "")),
-                    source=f"remoteok::{tag}",
+                    source="remoteok",
                     url=job.get("url", ""),
                     description=desc[:2000],
                     query_title=tag,
@@ -221,7 +222,7 @@ class JobScraper:
     def _save(self, posting: Posting) -> bool:
         """Insert posting; return False if duplicate."""
         try:
-            self._con.execute(
+            cur = self._con.execute(
                 """INSERT OR IGNORE INTO postings
                    (id, title, company, location, posted_date, source, url, description,
                     onet_skills, tech_tools, soft_skills, certifications, education,
@@ -236,7 +237,7 @@ class JobScraper:
                 ),
             )
             self._con.commit()
-            return self._con.total_changes > 0
+            return cur.rowcount == 1
         except sqlite3.Error:
             return False
 
@@ -250,8 +251,9 @@ class JobScraper:
             postings = _arbeitnow(pages=arbeitnow_pages)
             progress.update(t1, completed=arbeitnow_pages)
             for p in postings:
-                total_new += 1 if self._save(p) else 0
-                total_seen += 0 if self._save(p) else 1
+                inserted = self._save(p)
+                total_new += int(inserted)
+                total_seen += int(not inserted)
 
             tags = remoteok_tags or REMOTEOK_TAGS
             t2 = progress.add_task("RemoteOK", total=len(tags))

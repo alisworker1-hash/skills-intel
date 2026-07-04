@@ -105,7 +105,7 @@ class TechJobScraper:
 
     def _save(self, posting: Posting) -> bool:
         try:
-            self._con.execute("""
+            cur = self._con.execute("""
                 INSERT OR IGNORE INTO postings
                 (id,title,company,location,posted_date,source,url,description,
                  onet_skills,tech_tools,soft_skills,certifications,education,
@@ -117,7 +117,7 @@ class TechJobScraper:
                   json.dumps(posting.soft_skills), json.dumps(posting.certifications),
                   posting.education, posting.min_years_exp, posting.query_title))
             self._con.commit()
-            return self._con.total_changes > 0
+            return cur.rowcount == 1
         except sqlite3.Error:
             return False
 

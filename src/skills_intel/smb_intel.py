@@ -15,6 +15,7 @@ Target: Ali's SMB automation consulting business — identifies WHERE to build a
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -65,10 +66,16 @@ def _load_job_market(db_path: Path) -> dict:
     """Load aggregated job market data from postings DB."""
     if not db_path.exists():
         return {}
-    con = sqlite3.connect(str(db_path))
-    con.row_factory = sqlite3.Row
-
-    postings = con.execute("SELECT title, tech_tools, onet_skills FROM postings").fetchall()
+    with closing(sqlite3.connect(db_path)) as con:
+        con.row_factory = sqlite3.Row
+        try:
+            postings = con.execute(
+                "SELECT title, tech_tools, onet_skills FROM postings"
+            ).fetchall()
+        except sqlite3.OperationalError as exc:
+            if "no such table" not in str(exc):
+                raise
+            return {}
     # Build title → count + tools map
     title_data: dict[str, dict] = {}
     for p in postings:
@@ -86,7 +93,6 @@ def _get_job_market_demand(db_path: Path, title: str) -> tuple[int, list[str]]:
     """Count postings and top tools for an occupation title."""
     if not db_path.exists():
         return 0, []
-    con = sqlite3.connect(str(db_path))
     # Match on key words from the occupation title
     keywords = [w.lower() for w in title.split() if len(w) >= 5][:3]
     if not keywords:
@@ -95,26 +101,35 @@ def _get_job_market_demand(db_path: Path, title: str) -> tuple[int, list[str]]:
     clauses = " AND ".join("lower(title) LIKE ?" for kw in keywords)
     params = [f"%{kw}%" for kw in keywords]
 
-    total = con.execute(
-        f"SELECT COUNT(*) FROM postings WHERE {clauses}", params
-    ).fetchone()[0]
+    with closing(sqlite3.connect(db_path)) as con:
+        tables = {
+            row[0] for row in con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            )
+        }
+        if "postings" not in tables:
+            return 0, []
 
-    if total == 0:
-        # Fall back to first keyword only
         total = con.execute(
-            "SELECT COUNT(*) FROM postings WHERE lower(title) LIKE ?",
-            (f"%{keywords[0]}%",)
+            f"SELECT COUNT(*) FROM postings WHERE {clauses}", params
         ).fetchone()[0]
-        params = [f"%{keywords[0]}%"]
-        clauses = "lower(title) LIKE ?"
 
-    tools = con.execute(f"""
-        WITH t AS (
-            SELECT json_each.value tool FROM postings, json_each(tech_tools)
-            WHERE {clauses}
-        )
-        SELECT tool, COUNT(*) c FROM t GROUP BY tool ORDER BY c DESC LIMIT 5
-    """, params).fetchall()
+        if total == 0:
+            # Fall back to first keyword only
+            total = con.execute(
+                "SELECT COUNT(*) FROM postings WHERE lower(title) LIKE ?",
+                (f"%{keywords[0]}%",)
+            ).fetchone()[0]
+            params = [f"%{keywords[0]}%"]
+            clauses = "lower(title) LIKE ?"
+
+        tools = con.execute(f"""
+            WITH t AS (
+                SELECT json_each.value tool FROM postings, json_each(tech_tools)
+                WHERE {clauses}
+            )
+            SELECT tool, COUNT(*) c FROM t GROUP BY tool ORDER BY c DESC LIMIT 5
+        """, params).fetchall()
 
     return total, [r[0] for r in tools]
 
@@ -205,11 +220,25 @@ def find_smb_opportunities(
     proj_data: dict[str, dict] = {}
     wage_data: dict[str, dict] = {}
     if db_path.exists():
-        con = sqlite3.connect(str(db_path))
-        for row in con.execute("SELECT occ_code, change_pct, openings_avg FROM bls_projections"):
-            proj_data[row[0]] = {"change_pct": row[1], "openings": row[2]}
-        for row in con.execute("SELECT occ_code, wage_annual, bright_outlook FROM onet_web WHERE wage_annual IS NOT NULL"):
-            wage_data[row[0]] = {"wage_annual": row[1], "bright_outlook": bool(row[2])}
+        with closing(sqlite3.connect(db_path)) as con:
+            tables = {
+                row[0] for row in con.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'"
+                )
+            }
+            if "bls_projections" in tables:
+                for row in con.execute(
+                    "SELECT occ_code, change_pct, openings_avg FROM bls_projections"
+                ):
+                    proj_data[row[0]] = {"change_pct": row[1], "openings": row[2]}
+            if "onet_web" in tables:
+                for row in con.execute(
+                    "SELECT occ_code, wage_annual, bright_outlook FROM onet_web "
+                    "WHERE wage_annual IS NOT NULL"
+                ):
+                    wage_data[row[0]] = {
+                        "wage_annual": row[1], "bright_outlook": bool(row[2])
+                    }
 
     groups = set(soc_groups) if soc_groups else set(SMB_SOC_GROUPS.keys())
     candidates = [o for o in occupations

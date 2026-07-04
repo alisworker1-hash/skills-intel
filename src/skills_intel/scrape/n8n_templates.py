@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import time
+from contextlib import closing
 from pathlib import Path
 
 import requests
@@ -49,7 +50,6 @@ DB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS n8n_workflows (
     id          INTEGER PRIMARY KEY,
     name        TEXT NOT NULL,
-    category    TEXT,
     description TEXT,
     views       INTEGER,
     price       REAL,
@@ -57,7 +57,24 @@ CREATE TABLE IF NOT EXISTS n8n_workflows (
     url         TEXT,
     author      TEXT
 );
+CREATE TABLE IF NOT EXISTS n8n_workflow_categories (
+    workflow_id INTEGER NOT NULL,
+    category    TEXT NOT NULL,
+    PRIMARY KEY (workflow_id, category),
+    FOREIGN KEY (workflow_id) REFERENCES n8n_workflows(id)
+);
 """
+
+
+def _migrate_categories(con: sqlite3.Connection) -> None:
+    """Copy categories from databases created before the association table."""
+    columns = {row[1] for row in con.execute("PRAGMA table_info(n8n_workflows)")}
+    if "category" in columns:
+        con.execute("""
+            INSERT OR IGNORE INTO n8n_workflow_categories (workflow_id, category)
+            SELECT id, category FROM n8n_workflows
+            WHERE category IS NOT NULL AND category != ''
+        """)
 
 
 def _fetch_by_keyword(keyword: str, category: str, pages: int = 4) -> list[dict]:
@@ -139,6 +156,7 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(str(db_path))
     con.executescript(DB_SCHEMA)
+    _migrate_categories(con)
     con.commit()
 
     counts: dict[str, int] = {}
@@ -151,10 +169,14 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
             try:
                 cur = con.execute("""
                     INSERT OR IGNORE INTO n8n_workflows
-                    (id, name, category, description, views, price, nodes_json, url, author)
-                    VALUES (?,?,?,?,?,?,?,?,?)
-                """, (w["id"], w["name"], w["category"], w["description"],
+                    (id, name, description, views, price, nodes_json, url, author)
+                    VALUES (?,?,?,?,?,?,?,?)
+                """, (w["id"], w["name"], w["description"],
                       w["views"], w["price"], w["nodes_json"], w["url"], w["author"]))
+                con.execute(
+                    "INSERT OR IGNORE INTO n8n_workflow_categories VALUES (?,?)",
+                    (w["id"], w["category"]),
+                )
                 if cur.rowcount == 1:
                     n += 1
             except sqlite3.Error:
@@ -170,10 +192,14 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
         try:
             cur = con.execute("""
                 INSERT OR IGNORE INTO n8n_workflows
-                (id, name, category, description, views, price, nodes_json, url, author)
-                VALUES (?,?,?,?,?,?,?,?,?)
-            """, (w["id"], w["name"], w["category"], w["description"],
+                (id, name, description, views, price, nodes_json, url, author)
+                VALUES (?,?,?,?,?,?,?,?)
+            """, (w["id"], w["name"], w["description"],
                   w["views"], w["price"], w["nodes_json"], w["url"], w["author"]))
+            con.execute(
+                "INSERT OR IGNORE INTO n8n_workflow_categories VALUES (?,?)",
+                (w["id"], w["category"]),
+            )
             if cur.rowcount == 1:
                 n_global += 1
         except sqlite3.Error:
@@ -182,6 +208,7 @@ def scrape_n8n(db_path: Path, pages_per_category: int = 4) -> dict:
     counts["global-paginated"] = n_global
 
     total = con.execute("SELECT COUNT(*) FROM n8n_workflows").fetchone()[0]
+    con.close()
     return {"total": total, "by_category": counts}
 
 
@@ -196,30 +223,44 @@ def query_workflows(
         return []
     con = sqlite3.connect(str(db_path))
     con.row_factory = sqlite3.Row
+    con.executescript(DB_SCHEMA)
+    _migrate_categories(con)
+    con.commit()
     where = []
     params = []
     if category:
-        where.append("category LIKE ?")
+        where.append("EXISTS (SELECT 1 FROM n8n_workflow_categories c "
+                     "WHERE c.workflow_id = w.id AND c.category LIKE ?)")
         params.append(f"%{category}%")
     if keyword:
         where.append("(lower(name) LIKE ? OR lower(description) LIKE ?)")
         params.extend([f"%{keyword.lower()}%"] * 2)
     if free_only:
         where.append("price = 0")
-    sql = "SELECT id, name, category, description, views, url, author FROM n8n_workflows"
+    sql = ("SELECT w.id, w.name, GROUP_CONCAT(c.category) AS category, "
+           "w.description, w.views, w.url, w.author FROM n8n_workflows w "
+           "LEFT JOIN n8n_workflow_categories c ON c.workflow_id = w.id")
     if where:
         sql += " WHERE " + " AND ".join(where)
-    sql += " ORDER BY views DESC LIMIT ?"
+    sql += " GROUP BY w.id ORDER BY w.views DESC LIMIT ?"
     params.append(top_n)
-    return [dict(r) for r in con.execute(sql, params).fetchall()]
+    rows = [dict(r) for r in con.execute(sql, params).fetchall()]
+    con.close()
+    return rows
 
 
 def workflow_stats(db_path: Path) -> list[dict]:
     if not db_path.exists():
         return []
-    con = sqlite3.connect(str(db_path))
-    rows = con.execute("""
-        SELECT category, COUNT(*) n, SUM(CASE WHEN price=0 THEN 1 ELSE 0 END) free
-        FROM n8n_workflows GROUP BY category ORDER BY n DESC
-    """).fetchall()
+    with closing(sqlite3.connect(db_path)) as con:
+        con.executescript(DB_SCHEMA)
+        _migrate_categories(con)
+        con.commit()
+        rows = con.execute("""
+            SELECT c.category, COUNT(*) n,
+                   SUM(CASE WHEN w.price=0 THEN 1 ELSE 0 END) free
+            FROM n8n_workflow_categories c
+            JOIN n8n_workflows w ON w.id = c.workflow_id
+            GROUP BY c.category ORDER BY n DESC
+        """).fetchall()
     return [{"category": r[0], "total": r[1], "free": r[2]} for r in rows]

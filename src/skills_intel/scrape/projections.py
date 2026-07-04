@@ -114,17 +114,21 @@ def _build_record(cells: list[str], idx: dict[str, int | None]) -> dict | None:
         i = idx.get(key)
         return cells[i] if i is not None and i < len(cells) else None
 
+    def integer(key: str) -> int | None:
+        value = _num(get(key))
+        return int(value) if value is not None else None
+
     title = (get("title") or "").strip()
     title = _SOC_RE.sub("", title).strip()       # drop merged code from the title
     return {
         "occ_code": code,
         "occ_title": title,
-        "emp_2023": int(_num(get("emp_2023")) or 0) or None,
-        "emp_2033": int(_num(get("emp_2033")) or 0) or None,
-        "change_num": int(_num(get("change_num")) or 0) or None,
+        "emp_2023": integer("emp_2023"),
+        "emp_2033": integer("emp_2033"),
+        "change_num": integer("change_num"),
         "change_pct": _num(get("change_pct")),
-        "openings_avg": int(_num(get("openings")) or 0) or None,
-        "median_wage": int(_num(get("wage")) or 0) or None,
+        "openings_avg": integer("openings"),
+        "median_wage": integer("wage"),
         "education": (get("education") or "").strip(),
         "work_experience": (get("experience") or "").strip(),
         "training": (get("training") or "").strip(),
@@ -155,6 +159,12 @@ class ProjectionsScraper:
         except Exception as e:
             console.print(f"[yellow]xlsx failed ({e}), trying alternate source[/]")
             records = self._scrape_html()
+
+        if force and len(records) < 100:
+            return {"new": 0, "existing": existing}
+
+        if force:
+            self._con.execute("DELETE FROM bls_projections")
 
         saved = 0
         for rec in records:
