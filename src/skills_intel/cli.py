@@ -696,7 +696,11 @@ def fetch_ai_exposure() -> None:
     req = urllib.request.Request(url, headers={"User-Agent": "skills-intel-bot"})
     with urllib.request.urlopen(req, timeout=30) as response:
         data = _json.loads(response.read())
-    content = base64.b64decode(data["content"], validate=True).decode("utf-8")
+    if "content" not in data:  # a rate-limit / error payload carries no file content
+        raise typer.BadParameter(f"GitHub API returned no content: {data.get('message', data)}")
+    # GitHub's contents API returns base64 WITH embedded newlines; strip whitespace so
+    # strict decoding accepts it (validate=True rejects the raw newlines).
+    content = base64.b64decode("".join(data["content"].split()), validate=True).decode("utf-8")
     scores = _json.loads(content)
     if not isinstance(scores, list) or not all(
         isinstance(row, dict)
