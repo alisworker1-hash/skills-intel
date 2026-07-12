@@ -49,9 +49,8 @@ def _scrape_category(category: str, pages: int = 5) -> list[Posting]:
                 title = job.get("name", "")
                 company = job.get("company", {}).get("name", "")
                 locations = "|".join(
-                    f"{l.get('name','')}" for l in job.get("locations", [])
+                    f"{loc.get('name','')}" for loc in job.get("locations", [])
                 )
-                levels_str = "|".join(l.get("name","") for l in job.get("levels",[]))
                 # Content comes as HTML list
                 contents = job.get("contents", "")
                 desc = _clean_html(contents)

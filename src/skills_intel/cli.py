@@ -161,12 +161,14 @@ def scrape_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     s = scraper.stats()
     console.print(f"[bold]{s['total_postings']}[/] postings, {s['titles_covered']} titles covered")
     t = Table(title="Top tech tools in job postings")
-    t.add_column("Tool"); t.add_column("Postings", justify="right")
+    t.add_column("Tool")
+    t.add_column("Postings", justify="right")
     for tool, n in s["top_tech_tools"]:
         t.add_row(tool, str(n))
     console.print(t)
     t2 = Table(title="Top O*NET skills in job postings")
-    t2.add_column("Skill"); t2.add_column("Postings", justify="right")
+    t2.add_column("Skill")
+    t2.add_column("Postings", justify="right")
     for skill, n in s["top_onet_skills"]:
         t2.add_row(skill, str(n))
     console.print(t2)
@@ -204,12 +206,14 @@ def bls_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     s = BLSOOHScraper(db).stats()
     console.print(f"[bold]{s['total_pages']}[/] pages scraped, avg pay ${s['avg_pay']:,}")
     t = Table(title="By category")
-    t.add_column("Category"); t.add_column("Pages", justify="right")
+    t.add_column("Category")
+    t.add_column("Pages", justify="right")
     for cat, n in s["by_category"].items():
         t.add_row(cat, str(n))
     console.print(t)
     t2 = Table(title="By job outlook")
-    t2.add_column("Outlook"); t2.add_column("Occupations", justify="right")
+    t2.add_column("Outlook")
+    t2.add_column("Occupations", justify="right")
     for label, n in s["by_outlook"].items():
         t2.add_row(label, str(n))
     console.print(t2)
@@ -263,7 +267,8 @@ def wages_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     s = scraper.stats()
     console.print(f"Total: [bold]{s['total_occupations']}[/], avg median salary: ${s['avg_median']:,}")
     t = Table(title="Top-paying occupations")
-    t.add_column("Title"); t.add_column("Median Salary", justify="right")
+    t.add_column("Title")
+    t.add_column("Median Salary", justify="right")
     for title, sal in s["top_paying"][:8]:
         t.add_row(title, f"${sal:,}" if sal else "N/A")
     console.print(t)
@@ -279,7 +284,9 @@ def projections_scrape(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     s = scraper.stats()
     console.print(f"Total: [bold]{s['total']}[/], avg growth: {s['avg_growth_pct']}%")
     t = Table(title="Fastest growing occupations")
-    t.add_column("Title"); t.add_column("Growth %", justify="right"); t.add_column("Annual Openings", justify="right")
+    t.add_column("Title")
+    t.add_column("Growth %", justify="right")
+    t.add_column("Annual Openings", justify="right")
     for title, pct, openings in s["fastest_growing"][:8]:
         t.add_row(title, f"{pct:.1f}%", f"{openings:,}" if openings else "")
     console.print(t)
@@ -329,8 +336,10 @@ def salary_stats(db: Path = typer.Option(DEFAULT_DB, "--db")) -> None:
     console.print(f"Avg median salary: ${s['avg_salary']:,} | Range: ${s['min_salary']:,} – ${s['max_salary']:,}")
     console.print(f"Bright Outlook occupations: [green]{s['bright_outlook_count']}[/]")
     t = Table(title="Top-paying occupations (O*NET wage data)")
-    t.add_column("SOC Code"); t.add_column("Annual Median", justify="right")
-    t.add_column("Hourly"); t.add_column("Outlook")
+    t.add_column("SOC Code")
+    t.add_column("Annual Median", justify="right")
+    t.add_column("Hourly")
+    t.add_column("Outlook")
     for code, annual, hourly, outlook in s["top_paying"][:10]:
         t.add_row(code, f"${annual:,}" if annual else "", f"${hourly:.2f}" if hourly else "", outlook or "")
     console.print(t)
@@ -354,8 +363,11 @@ def automation_cmd(
         scores = [s for s in scores if s.risk_level.lower() == risk.lower()]
     scores.sort(key=lambda s: s.score, reverse=True)
     t = Table(title="Automation Risk Scores")
-    t.add_column("Code"); t.add_column("Title"); t.add_column("Score", justify="right")
-    t.add_column("Risk"); t.add_column("Top Automatable Activities")
+    t.add_column("Code")
+    t.add_column("Title")
+    t.add_column("Score", justify="right")
+    t.add_column("Risk")
+    t.add_column("Top Automatable Activities")
     for s in scores[:top]:
         t.add_row(s.soc_code, s.title[:35], f"{s.score:.1%}", s.risk_level,
                   ", ".join(s.top_automatable[:2]))
@@ -375,13 +387,15 @@ def demand_cmd(
         console.print(f"[bold]Job postings for '{title}':[/] {d['total_postings']}")
         if d.get("top_tech_tools"):
             t = Table(title="Top Tech Tools")
-            t.add_column("Tool"); t.add_column("Count", justify="right")
+            t.add_column("Tool")
+            t.add_column("Count", justify="right")
             for item in d["top_tech_tools"][:top]:
                 t.add_row(item["tool"], str(item["count"]))
             console.print(t)
         if d.get("top_skills"):
             t2 = Table(title="Top O*NET Skills")
-            t2.add_column("Skill"); t2.add_column("Count", justify="right")
+            t2.add_column("Skill")
+            t2.add_column("Count", justify="right")
             for item in d["top_skills"][:top]:
                 t2.add_row(item["skill"], str(item["count"]))
             console.print(t2)
@@ -390,13 +404,17 @@ def demand_cmd(
     else:
         report = occupation_demand_report(db, top_n=top)
         t = Table(title=f"Top Tech Tools in Job Market ({report['sources'][0]['count'] if report['sources'] else 0}+ postings)")
-        t.add_column("Tool"); t.add_column("Count", justify="right"); t.add_column("% of Postings", justify="right")
+        t.add_column("Tool")
+        t.add_column("Count", justify="right")
+        t.add_column("% of Postings", justify="right")
         for item in report["top_tech_tools"][:top]:
             t.add_row(item["tool"], str(item["count"]), f"{item.get('pct_of_postings',0)}%")
         console.print(t)
 
         t2 = Table(title="Top O*NET Skills in Demand")
-        t2.add_column("Skill"); t2.add_column("Count", justify="right"); t2.add_column("% of Postings", justify="right")
+        t2.add_column("Skill")
+        t2.add_column("Count", justify="right")
+        t2.add_column("% of Postings", justify="right")
         for item in report["top_onet_skills"][:top]:
             t2.add_row(item["skill"], str(item["count"]), f"{item.get('pct_of_postings',0)}%")
         console.print(t2)
@@ -547,7 +565,9 @@ def transition_cmd(
     console.print(Panel.fit(result.summary, title="Career Transition Analysis"))
 
     t1 = Table(title=f"Automation Risk: {src.title} → {tgt.title}")
-    t1.add_column(""); t1.add_column("Score"); t1.add_column("Level")
+    t1.add_column("")
+    t1.add_column("Score")
+    t1.add_column("Level")
     t1.add_row("From", f"{result.automation_from:.1%}", "")
     t1.add_row("To",   f"{result.automation_to:.1%}",   "")
     t1.add_row("Delta", f"{result.automation_delta:+.1%}", "Safer" if result.automation_delta > 0 else "Riskier")
@@ -555,7 +575,10 @@ def transition_cmd(
 
     if result.skill_gaps:
         tgap = Table(title="Skill Gaps (biggest first)")
-        tgap.add_column("Skill"); tgap.add_column("Need"); tgap.add_column("Have"); tgap.add_column("Gap")
+        tgap.add_column("Skill")
+        tgap.add_column("Need")
+        tgap.add_column("Have")
+        tgap.add_column("Gap")
         for g in result.skill_gaps[:10]:
             tgap.add_row(g.name, f"{g.required_importance:.1f}", f"{g.current_importance:.1f}", f"{g.gap:.1f}")
         console.print(tgap)
@@ -583,8 +606,11 @@ def similar_cmd(
         raise typer.Exit(1)
     results = find_similar_occupations(occ, si.occupations, top_n=top)
     t = Table(title=f"Similar to: {occ.title}")
-    t.add_column("Code"); t.add_column("Title"); t.add_column("Similarity", justify="right")
-    t.add_column("Job Zone"); t.add_column("Same Group")
+    t.add_column("Code")
+    t.add_column("Title")
+    t.add_column("Similarity", justify="right")
+    t.add_column("Job Zone")
+    t.add_column("Same Group")
     for other, sim in results:
         same = "✓" if other.soc_major_group == occ.soc_major_group else ""
         t.add_row(other.code, other.title[:40], f"{sim:.1%}", str(other.job_zone), same)
